@@ -178,22 +178,42 @@ class ToyPack {
     return typeof body.curValue === "number" ? body.curValue : treasures[body.kind].value;
   }
 
-  grab(x, y) {
-    const body = Matter.Query.point(this.items, { x, y }).pop();
-    if (!body) return;
+  grab(x, y, touchRadius = 16) {
+    let body = Matter.Query.point(this.items, { x, y }).pop();
+    const exact = Boolean(body);
+    if (!body && touchRadius > 0) {
+      let bestDist = touchRadius;
+      let bestCenter = Infinity;
+      for (const b of this.items) {
+        const dx = Math.max(b.bounds.min.x - x, 0, x - b.bounds.max.x);
+        const dy = Math.max(b.bounds.min.y - y, 0, y - b.bounds.max.y);
+        const d = Math.hypot(dx, dy);
+        const dc = Math.hypot(b.position.x - x, b.position.y - y);
+        if (d < bestDist || (d === bestDist && dc < bestCenter)) {
+          bestDist = d;
+          bestCenter = dc;
+          body = b;
+        }
+      }
+    }
+    if (!body) return false;
     this.release();
     this.selected = body;
     this.dragPos = { x, y };
     this.hoverTrash = false;
+    const attach = exact
+      ? { x: x - body.position.x, y: y - body.position.y }
+      : { x: (x - body.position.x) * 0.25, y: (y - body.position.y) * 0.25 };
     this.target = Matter.Constraint.create({
       pointA: { x, y },
       bodyB: body,
-      pointB: { x: x - body.position.x, y: y - body.position.y },
+      pointB: attach,
       length: 0,
-      stiffness: 0.2,
+      stiffness: exact ? 0.22 : 0.26,
       damping: 0.16
     });
     Matter.Composite.add(this.engine.world, this.target);
+    return true;
   }
 
   move(x, y) {

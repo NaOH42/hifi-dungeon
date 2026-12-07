@@ -3,7 +3,8 @@
 // 6 puzzle mechanisms, backpack item destruction VFX, and dual-platform controls (no dash).
 
 const W = 420, H = 740;
-const VIEW = { x: 10, y: 68, w: 400, h: 452 };
+const VIEW_PC = { x: 10, y: 68, w: 400, h: 452 };
+const VIEW_MOBILE = { x: 6, y: 66, w: 408, h: 668 };
 const RUN_TIME = 60; // 1-minute strategic heist
 
 let mode = "home"; // "home" | "run" | "end"
@@ -29,8 +30,21 @@ const pointers = new Map();
 let joyPointerId = null;
 const JOY_CENTER = { x: 73, y: 631, r: 52 };
 const MAP_HUD = { x: 142, y: 564, size: 134 };
-const RUN_PANEL = { scale: 0.86, x: 29.4, y: -16 };
-const joy = { active: false, vx: 0, vy: 0, knobX: JOY_CENTER.x, knobY: JOY_CENTER.y };
+const joy = {
+  active: false,
+  floating: false,
+  originX: JOY_CENTER.x,
+  originY: JOY_CENTER.y,
+  vx: 0,
+  vy: 0,
+  knobX: JOY_CENTER.x,
+  knobY: JOY_CENTER.y,
+  downX: 0,
+  downY: 0,
+  moved: false
+};
+const isMobileHud = () => inputMode === "touch";
+const getView = () => (mode === "run" && isMobileHud() ? VIEW_MOBILE : VIEW_PC);
 let bagPointerId = null;
 let mouseScreen = { x: -999, y: -999, inside: false };
 let mouseWorld = { x: -999, y: -999 };
@@ -135,10 +149,14 @@ function reset() {
 function resetJoy() {
   joyPointerId = null;
   joy.active = false;
+  joy.floating = false;
+  joy.originX = JOY_CENTER.x;
+  joy.originY = JOY_CENTER.y;
   joy.vx = 0;
   joy.vy = 0;
   joy.knobX = JOY_CENTER.x;
   joy.knobY = JOY_CENTER.y;
+  joy.moved = false;
 }
 
 function begin() {
@@ -295,8 +313,8 @@ function spawnLootRevealVfx(cx, cy, rarity, streak) {
 }
 
 function getBagTransform() {
-  if (panel === "loot") return { cx: 112, cy: 322, scale: 0.52 };
-  return { cx: 210, cy: 394, scale: 0.90 };
+  if (panel === "loot") return { cx: 107, cy: 332, scale: 0.50 };
+  return { cx: 210, cy: 414, scale: 0.96 };
 }
 
 function toBagCoords(p) {
@@ -311,7 +329,13 @@ function isPointInBagTray(p) {
   const bp = toBagCoords(p);
   if (pack.containsPoint(bp.x, bp.y)) return true;
   const c = pack.shape.cavity;
-  return bp.x >= c.minX - 12 && bp.x <= c.maxX + 12 && bp.y >= c.minY - 12 && bp.y <= c.maxY + 12;
+  if (bp.x >= c.minX - 28 && bp.x <= c.maxX + 28 && bp.y >= c.minY - 28 && bp.y <= c.maxY + 28) return true;
+  for (const b of pack.items) {
+    const dx = Math.max(b.bounds.min.x - bp.x, 0, bp.x - b.bounds.max.x);
+    const dy = Math.max(b.bounds.min.y - bp.y, 0, bp.y - b.bounds.max.y);
+    if (Math.hypot(dx, dy) <= 40) return true;
+  }
+  return false;
 }
 
 function beginNextContainerSlot(ctr) {
@@ -947,6 +971,8 @@ function spawnPackShards(x, y, c1, c2, count = 8, text = "", bg = PINK, color = 
 }
 
 function drawViewportHud(pulse = 0) {
+  const view = getView();
+  const mobile = isMobileHud();
   if (mode === "run" && !panel && pack.items.length) {
     const pills = [];
     for (const b of pack.items) {
@@ -968,39 +994,100 @@ function drawViewportHud(pulse = 0) {
       }
       if (pills.length >= 3) break;
     }
+    const pw = mobile ? 86 : 90;
+    const step = mobile ? 90 : 96;
     pills.forEach((p, idx) => {
-      const px = VIEW.x + 10 + idx * 96;
-      const py = VIEW.y + 10 - (p.pulse ? pulse * 2.2 : 0);
-      box(px, py, 90, 24, p.bg, 7, p.border, p.pulse ? 2.4 : 1.8);
-      label(p.text, px + 45, py + 12.5, 11, p.col);
+      const px = view.x + (mobile ? 8 : 10) + idx * step;
+      const py = view.y + 10 - (p.pulse ? pulse * 2.2 : 0);
+      box(px, py, pw, 24, p.bg, 7, p.border, p.pulse ? 2.4 : 1.8);
+      label(p.text, px + pw * 0.5, py + 12.5, mobile ? 10.5 : 11, p.col);
     });
   }
 
   if (mode === "run" && !panel && stasisTimer > 0) {
-    const sx = VIEW.x + VIEW.w - 102;
-    const sy = VIEW.y + 10 - pulse * 2;
+    const sx = mobile ? 308 : view.x + view.w - 102;
+    const sy = (mobile ? 196 : view.y + 10) - pulse * 2;
     box(sx, sy, 92, 24, "#242454", 7, "#94a8ff", 2.2);
     label("⏳ 凝滞 " + stasisTimer.toFixed(1) + "s", sx + 46, sy + 12.5, 10.5, "#e3ebff");
   }
   if (mode === "run" && !panel && bunnyTimer > 0) {
-    const bx = VIEW.x + VIEW.w - 102;
-    const by = VIEW.y + (stasisTimer > 0 ? 38 : 10) - pulse * 2;
+    const bx = mobile ? 308 : view.x + view.w - 102;
+    const by = (mobile ? (stasisTimer > 0 ? 224 : 196) : view.y + (stasisTimer > 0 ? 38 : 10)) - pulse * 2;
     box(bx, by, 92, 24, "#4a1d42", 7, PINK, 2.2);
     label("🐰 兔跳 " + bunnyTimer.toFixed(1) + "s", bx + 46, by + 12.5, 10.5, CREAM);
   }
 
   const activeMsg = message && now() < messageUntil ? message : null;
   if (activeMsg) {
-    box(VIEW.x + 14, VIEW.y + VIEW.h - 42, VIEW.w - 28, 32, INK, 8, GOLD, 2.2);
-    label(activeMsg, VIEW.x + VIEW.w * 0.5, VIEW.y + VIEW.h - 26, 12, CREAM);
+    const mw = mobile ? 296 : view.w - 28;
+    const mx = mobile ? view.x + 8 : view.x + 14;
+    const my = view.y + view.h - (mobile ? 46 : 42);
+    box(mx, my, mw, 34, INK, 8, GOLD, 2.2);
+    label(activeMsg, mx + mw * 0.5, my + 17, mobile ? 11 : 12, CREAM);
   } else if (nearestTarget && !rhythmGame) {
-    box(VIEW.x + 14, VIEW.y + VIEW.h - 50, VIEW.w - 28, 42, "rgba(18,23,40,0.92)", 9, CYAN, 2.2);
-    label(nearestTarget.title, VIEW.x + 26, VIEW.y + VIEW.h - 35, 13, GOLD, "left");
-    label(nearestTarget.hint, VIEW.x + 26, VIEW.y + VIEW.h - 19, 10.5, CREAM, "left", 700);
+    const tw = mobile ? 296 : view.w - 28;
+    const tx = mobile ? view.x + 8 : view.x + 14;
+    const ty = view.y + view.h - (mobile ? 54 : 50);
+    box(tx, ty, tw, 44, "rgba(18,23,40,0.92)", 9, CYAN, 2.2);
+    label(nearestTarget.title, tx + 12, ty + 15, 13, GOLD, "left");
+    label(nearestTarget.hint, tx + 12, ty + 31, 10.5, CREAM, "left", 700);
+  }
+}
+
+function drawMobileControls(pulse, hype = { level: 0, energy: 0 }) {
+  // Top-right semi-transparent floating minimap
+  const mx = 309, my = 94, msize = 92;
+  box(mx - 7, my - 22, msize + 14, msize + 28, "rgba(18, 25, 44, 0.78)", 10, INK, 2.2);
+  label("探路图", mx - 1, my - 11, 11, CREAM, "left");
+  label(exploredRatio() + "%", mx + msize + 1, my - 11, 10.5, CYAN, "right");
+  drawExplorationMap(mx, my, msize);
+  buttons.push({ x: mx - 7, y: my - 22, w: msize + 14, h: msize + 28, fn: () => togglePanel("map") });
+
+  // Right-side translucent floating Backpack button
+  const bx = 318, by = 502, bw = 90, bh = 78;
+  box(bx + 2, by + 3, bw, bh, "rgba(18, 23, 40, 0.42)", 20);
+  box(bx, by, bw, bh, "rgba(255, 216, 61, 0.78)", 20, "rgba(18, 23, 40, 0.88)", 2.6);
+  if (hype.level >= 2 && pulse > 0.08) {
+    g.save();
+    g.globalAlpha = 0.4 + pulse * 0.5;
+    box(bx - 2, by - 2, bw + 4, bh + 4, "transparent", 22, hype.level >= 3 ? PINK : GOLD, 2.6 + pulse * 1.4);
+    g.restore();
+  }
+  label("🎒 背包", bx + bw * 0.5, by + 29, 16, INK, "center", 950);
+  label(pack.items.length + "件·" + pack.score + "分", bx + bw * 0.5, by + 56, 10.5, "#253454", "center", 850);
+  buttons.push({ x: bx, y: by, w: bw, h: bh, fn: () => togglePanel("bag") });
+
+  // Right-side large translucent circular Interact button
+  const hasAct = Boolean(rhythmGame || nearestTarget);
+  const actLabel = rhythmGame ? "♪ 校准!" : nearestTarget ? nearestTarget.cta : "交互";
+  const actFill = rhythmGame
+    ? "rgba(255, 60, 131, 0.86)"
+    : nearestTarget
+      ? (pulse > 0.5 ? "rgba(255, 216, 61, 0.88)" : "rgba(255, 94, 58, 0.86)")
+      : "rgba(38, 54, 92, 0.56)";
+  const ix = 362, iy = 640 - (hasAct ? pulse * 3 : 0), ir = 46;
+  dot(ix + 2, iy + 3, ir + 1, "rgba(18, 23, 40, 0.42)");
+  dot(ix, iy, ir, actFill, hasAct ? INK : "rgba(255, 246, 219, 0.45)", 2.8);
+  label(actLabel, ix, iy - 6, hasAct ? 22 : 19, hasAct ? INK : CREAM, "center", 950);
+  label(rhythmGame ? "跟拍点击" : nearestTarget ? "点按交互" : "搜刮 · 解谜", ix, iy + 18, 10, hasAct ? "#253454" : "rgba(255, 246, 219, 0.72)", "center", 800);
+  buttons.push({ x: ix - ir, y: iy - ir, w: ir * 2, h: ir * 2, fn: () => interact() });
+
+  // Floating anywhere-drag joystick visual when active
+  if (joy.active && joy.floating) {
+    dot(joy.originX, joy.originY, 48, "rgba(24, 36, 64, 0.36)", "rgba(255, 246, 219, 0.48)", 2.2);
+    dot(joy.knobX + 1, joy.knobY + 2, 22, "rgba(18, 23, 40, 0.36)");
+    dot(joy.knobX, joy.knobY, 22, "rgba(43, 228, 199, 0.78)", INK, 2.4);
+    dot(joy.knobX - 4, joy.knobY - 4, 5.5, "rgba(255, 255, 255, 0.48)");
+  } else if (!(message && now() < messageUntil) && !(nearestTarget && !rhythmGame)) {
+    label("按住任意处拖动移动", 16, 718, 10.5, "rgba(255, 246, 219, 0.55)", "left", 700, "rgba(18, 23, 40, 0.72)", 2.5);
   }
 }
 
 function drawControls(pulse, hype = { level: 0, energy: 0 }) {
+  if (isMobileHud()) {
+    drawMobileControls(pulse, hype);
+    return;
+  }
   box(0, 524, W, H - 524, "#1a243d");
   g.fillStyle = halftonePattern;
   g.fillRect(0, 524, W, H - 524);
@@ -1118,7 +1205,8 @@ function drawJuicyWord(text, baseX, baseY, size, topCol, botCol, t, pulse, tilt 
 }
 
 function drawHome(t, pulse = 0) {
-  box(VIEW.x, VIEW.y, VIEW.w, VIEW.h, "rgba(12, 17, 32, 0.24)", 12);
+  const view = getView();
+  box(view.x, view.y, view.w, view.h, "rgba(12, 17, 32, 0.24)", 12);
 
   box(26, 286, 368, 220, INK, 16);
   box(22, 280, 368, 220, CREAM, 16, INK, 3.2);
@@ -1277,6 +1365,9 @@ function drawBackpackTray(cx, cy, scale) {
       ratio: spec.maxValue ? (pack.itemValue(b) - spec.value) / Math.max(1, spec.maxValue - spec.value) : 0
     };
     toy(b.kind, b.position.x, b.position.y, b.angle, 1, fx);
+    if (b === pack.selected && pack.target) {
+      dot(b.position.x, b.position.y, 28, "transparent", CYAN, 2.4);
+    }
     if (spec.trait === "grow") {
       box(b.position.x - 19, b.position.y + 8, 38, 16, INK, 5, GOLD, 1.4);
       label(pack.itemValue(b) + "分", b.position.x, b.position.y + 16, 9.5, GOLD);
@@ -1325,29 +1416,29 @@ function drawOverlay() {
     const pulse = mode === "run" ? music.pulse() : 0.4;
     const bp = music.beatPos();
     const hype = mode === "run" ? music.getHype() : { level: 0, energy: 0 };
-    box(14, 108, 400, 524, INK, 16);
-    box(8, 102, 400, 524, CREAM, 16, INK, 3.2);
+    box(10, 78, 408, 652, INK, 16);
+    box(6, 74, 408, 652, CREAM, 16, INK, 3.2);
     if (goldFlash > 0) {
-      box(4, 98, 408, 532, "transparent", 18, "rgba(255, 216, 61, " + (goldFlash * 0.78).toFixed(3) + ")", 5 + pulse * 3);
+      box(2, 70, 416, 660, "transparent", 18, "rgba(255, 216, 61, " + (goldFlash * 0.78).toFixed(3) + ")", 5 + pulse * 3);
     }
 
-    // Top bar: Left backpack score, Right container name (clean, no duplicate ✕!)
-    box(20, 114, 152, 32, GOLD, 8, INK, 2.2);
-    label("🎒 背包 · " + pack.score + "分", 96, 130, 13, INK);
-    label(activeContainer.name, 392, 130, 17, INK, "right", 950);
+    // Top bar: Left backpack score, Right container name
+    box(16, 86, 160, 34, GOLD, 8, INK, 2.2);
+    label("🎒 背包 · " + pack.score + "分", 96, 103, 13.5, INK);
+    label(activeContainer.name, 400, 103, 18, INK, "right", 950);
 
     // LEFT COLUMN: Live Interactive Physics Backpack + Overhead Trash Can
-    box(18, 158, 188, 384, "#f4e8c4", 12, INK, 2.2);
-    label("左侧：随身玩具箱", 112, 176, 12.5, "#3a546e");
-    drawBackpackTray(112, 322, 0.52);
+    box(12, 130, 190, 510, "#f4e8c4", 12, INK, 2.2);
+    label("左侧：随身玩具箱", 107, 148, 12.5, "#3a546e");
+    drawBackpackTray(107, 332, 0.50);
 
     const chosen = pack.selected ? treasures[pack.selected.kind] : null;
     const chosenVal = pack.selected ? pack.itemValue(pack.selected) : 0;
     const chosenText = chosen
       ? chosen.name + " · " + chosenVal + "分" + (chosen.traitDesc ? " (" + chosen.traitDesc + ")" : "")
-      : "拖物品到上方垃圾桶销毁";
-    label(chosenText, 112, 398, chosen && chosen.traitDesc ? 9.8 : 11, INK);
-    button(24, 418, 176, 46, "晃动整理", GOLD, () => pack.shake(), 15);
+      : "点玩具可拖到上方销毁";
+    label(chosenText, 107, 444, chosen && chosen.traitDesc ? 9.8 : 11, INK);
+    button(20, 466, 174, 58, "晃动整理", GOLD, () => pack.shake(), 16);
 
     // Live beat-sync search status indicator under left column
     const curSearching = activeContainer.slots.find((s) => s.state === "searching");
@@ -1368,59 +1459,56 @@ function drawOverlay() {
         : searchChain >= 1
           ? "连搜 ×" + searchChain + " · 旋律层层叠加"
           : "转得越久越珍贵";
-      box(24, 478, 174, 52, "#1c2642", 8, isHotGold ? GOLD : (searchChain >= 2 ? PINK : CYAN), isHotGold ? 2.4 + pulse * 1.2 : 2);
-      label(toneHint, 111, 496, 11, isHotGold ? GOLD : CREAM);
-      label(subHint, 111, 516, 9.8, goldStreak >= 1 ? "#ffe07d" : "#9ab3d6");
+      box(20, 538, 174, 88, "#1c2642", 10, isHotGold ? GOLD : (searchChain >= 2 ? PINK : CYAN), isHotGold ? 2.4 + pulse * 1.2 : 2);
+      label(toneHint, 107, 568, 11.5, isHotGold ? GOLD : CREAM);
+      label(subHint, 107, 598, 10, goldStreak >= 1 ? "#ffe07d" : "#9ab3d6");
     } else {
-      box(24, 478, 174, 52, "#243559", 8, goldStreak >= 1 ? GOLD : INK, 2);
-      label(goldStreak >= 1 ? "★ 金色共鸣 ×" + goldStreak : "搜索完毕", 111, 496, 12, goldStreak >= 1 ? GOLD : CYAN);
-      label("点右侧卡片装包", 111, 516, 10, CREAM);
+      box(20, 538, 174, 88, "#243559", 10, goldStreak >= 1 ? GOLD : INK, 2);
+      label(goldStreak >= 1 ? "★ 金色共鸣 ×" + goldStreak : "搜索完毕", 107, 568, 12.5, goldStreak >= 1 ? GOLD : CYAN);
+      label("点右侧大卡片装包", 107, 598, 10.5, CREAM);
     }
 
-    // RIGHT COLUMN: Container Slots (Blurred unknown -> Beat-spinning search -> Rarity Card)
-    box(212, 158, 186, 384, "#1a243d", 12, hype.level >= 3 && pulse > 0.3 ? GOLD : INK, 2.4);
-    label("右侧：" + activeContainer.name, 305, 176, 12.5, CREAM);
+    // RIGHT COLUMN: Big Touch-Friendly Container Slots
+    box(208, 130, 198, 510, "#1a243d", 12, hype.level >= 3 && pulse > 0.3 ? GOLD : INK, 2.4);
+    label("右侧：" + activeContainer.name, 307, 148, 12.5, CREAM);
 
     activeContainer.slots.forEach((slot, idx) => {
-      const sx = 220, sy = 192 + idx * 114, sw = 170, sh = 104;
+      const sx = 216, sy = 166 + idx * 154, sw = 182, sh = 142;
       const spec = treasures[slot.item];
 
       if (slot.state === "hidden") {
-        box(sx, sy, sw, sh, "#222e4f", 10, "#415685", 2);
-        // Blurred unknown placeholder frame
+        box(sx, sy, sw, sh, "#222e4f", 12, "#415685", 2);
         g.save();
         g.setLineDash([5, 5]);
         g.strokeStyle = "rgba(255, 246, 219, 0.24)";
         g.lineWidth = 2;
-        g.strokeRect(sx + 10, sy + 10, 54, 54);
+        g.strokeRect(sx + 12, sy + 20, 58, 58);
         g.restore();
-        box(sx + 16, sy + 16, 42, 42, "rgba(18, 23, 40, 0.55)", 8);
-        label("?", sx + 37, sy + 38, 22, "#6c84b3");
-        label("未知物品", sx + 116, sy + 36, 12, "#8aa2cf");
-        label("排队搜索中...", sx + 116, sy + 60, 10, "#5e75a1");
+        box(sx + 18, sy + 26, 46, 46, "rgba(18, 23, 40, 0.55)", 8);
+        label("?", sx + 41, sy + 50, 24, "#6c84b3");
+        label("未知物品", sx + 124, sy + 44, 13, "#8aa2cf");
+        label("排队搜索中...", sx + 124, sy + 70, 10.5, "#5e75a1");
       } else if (slot.state === "searching") {
         const prog = slot.progress || 0;
         const elapsedB = prog * slot.durationBeats;
         const hotSearch = elapsedB >= 3.2 || goldStreak >= 1;
         const ringColor = elapsedB >= 3.2 ? GOLD : elapsedB >= 2.0 ? "#d373ff" : CYAN;
-        box(sx, sy, sw, sh, "#253459", 10, ringColor, hotSearch ? 2.6 + pulse * 0.9 : 2.6);
+        box(sx, sy, sw, sh, "#253459", 12, ringColor, hotSearch ? 2.6 + pulse * 0.9 : 2.6);
 
-        // Blurred silhouette behind rotating search reticle
-        box(sx + 12, sy + 16, 62, 62, "rgba(14, 19, 36, 0.72)", 10, hotSearch ? GOLD : "#3b5080", 1.8);
-        const rcx = sx + 43, rcy = sy + 47;
+        box(sx + 14, sy + 30, 66, 66, "rgba(14, 19, 36, 0.72)", 12, hotSearch ? GOLD : "#3b5080", 1.8);
+        const rcx = sx + 47, rcy = sy + 63;
 
         if (hotSearch) {
           g.save();
           g.globalAlpha = 0.35 + pulse * 0.5;
-          dot(rcx, rcy, 28 + pulse * 5, "transparent", GOLD, 2.2);
+          dot(rcx, rcy, 30 + pulse * 5, "transparent", GOLD, 2.2);
           for (let k = 0; k < 4; k++) {
             const sa = bp * Math.PI * 0.75 + (k * Math.PI) * 0.5;
-            star(rcx + Math.cos(sa) * (30 + pulse * 3), rcy + Math.sin(sa) * (30 + pulse * 3), 3.2 + pulse * 1.4, GOLD, INK, 1);
+            star(rcx + Math.cos(sa) * (32 + pulse * 3), rcy + Math.sin(sa) * (32 + pulse * 3), 3.4 + pulse * 1.4, GOLD, INK, 1);
           }
           g.restore();
         }
 
-        // Spinning Delta-Force search reticle locked strictly to BGM beatPos + pulse!
         g.save();
         g.translate(rcx, rcy);
         g.rotate(bp * Math.PI * 1.25 + pulse * 0.35);
@@ -1428,27 +1516,26 @@ function drawOverlay() {
         g.strokeStyle = "rgba(255, 246, 219, 0.45)";
         g.lineWidth = 2.4;
         g.beginPath();
-        g.arc(0, 0, 21, 0, Math.PI * 2);
+        g.arc(0, 0, 22, 0, Math.PI * 2);
         g.stroke();
         g.setLineDash([]);
         poly([[0, -7], [7, 0], [0, 7], [-7, 0]], ringColor, INK, 1.5);
         g.restore();
 
-        // Smooth BGM beat progress arc
         g.save();
         g.lineCap = "round";
         g.strokeStyle = INK;
         g.lineWidth = 7;
         g.beginPath();
-        g.arc(rcx, rcy, 25, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
+        g.arc(rcx, rcy, 27, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * prog);
         g.stroke();
         g.strokeStyle = ringColor;
         g.lineWidth = 4;
         g.stroke();
         g.restore();
 
-        label("搜索中...", sx + 122, sy + 36, 13, CREAM);
-        label(Math.round(prog * 100) + "%", sx + 122, sy + 60, 15, ringColor);
+        label("搜索中...", sx + 128, sy + 46, 13.5, CREAM);
+        label(Math.round(prog * 100) + "%", sx + 128, sy + 74, 16, ringColor);
       } else if (slot.state === "revealed") {
         const popScale = slot.revealPop > 0 ? 1 + Math.sin(slot.revealPop * Math.PI) * 0.08 : 1;
         const cx = sx + sw * 0.5, cy = sy + sh * 0.5;
@@ -1457,35 +1544,35 @@ function drawOverlay() {
         g.scale(popScale, popScale);
         g.translate(-cx, -cy);
         if (spec.rarity === 3) {
-          box(sx, sy, sw, sh, "#3b2d14", 10, GOLD, 2.8 + pulse * 1.4);
-          box(sx + 3, sy + 3, sw - 6, sh - 6, "transparent", 8, CREAM, 1.2);
-          star(sx + sw - 12, sy + 14, 4.2 + pulse * 1.8, GOLD, INK, 1.2);
-          star(sx + 13, sy + sh - 12, 3.6 + pulse * 1.5, CREAM, INK, 1.1);
+          box(sx, sy, sw, sh, "#3b2d14", 12, GOLD, 2.8 + pulse * 1.4);
+          box(sx + 3, sy + 3, sw - 6, sh - 6, "transparent", 10, CREAM, 1.2);
+          star(sx + sw - 13, sy + 16, 4.4 + pulse * 1.8, GOLD, INK, 1.2);
+          star(sx + 14, sy + sh - 14, 3.8 + pulse * 1.5, CREAM, INK, 1.1);
         } else {
-          box(sx, sy, sw, sh, "#2a3b61", 10, spec.rarityColor, 2.8);
+          box(sx, sy, sw, sh, "#2a3b61", 12, spec.rarityColor, 2.8);
         }
-        box(sx + 8, sy + 8, 42, 18, spec.rarityColor, 5, INK, 1.5);
-        label(spec.rarityLabel, sx + 29, sy + 17.5, 9.5, INK);
+        box(sx + 10, sy + 10, 44, 20, spec.rarityColor, 5, INK, 1.5);
+        label(spec.rarityLabel, sx + 32, sy + 20, 10, INK);
 
-        toy(slot.item, sx + 40, sy + 60, 0, 0.50);
+        toy(slot.item, sx + 42, sy + 72, 0, 0.58);
         if (spec.traitDesc) {
-          label(spec.name, sx + 118, sy + 24, 12.5, CREAM);
+          label(spec.name, sx + 124, sy + 24, 13, CREAM);
           const valLabel = spec.maxValue ? spec.value + "→" + spec.maxValue + " 分" : "+" + spec.value + " 分";
-          label(valLabel, sx + 118, sy + 43, 13, GOLD);
-          label(spec.traitDesc, sx + 118, sy + 59, 9.5, spec.rarity >= 2 ? GOLD : CYAN);
-          box(sx + 80, sy + 71, 78, 23, spec.rarity === 3 ? GOLD : CYAN, 6, INK, 1.8);
-          label("点按装包", sx + 119, sy + 82.5, 10.5, INK);
+          label(valLabel, sx + 124, sy + 46, 13.5, GOLD);
+          label(spec.traitDesc, sx + 124, sy + 67, 10, spec.rarity >= 2 ? GOLD : CYAN);
+          box(sx + 74, sy + 92, 98, 34, spec.rarity === 3 ? GOLD : CYAN, 8, INK, 2);
+          label("点按装包", sx + 123, sy + 109, 12, INK);
         } else {
-          label(spec.name, sx + 118, sy + 32, 13, CREAM);
-          label("+" + spec.value + " 分", sx + 118, sy + 54, 14, GOLD);
-          box(sx + 80, sy + 70, 78, 24, spec.rarity === 3 ? GOLD : CYAN, 6, INK, 1.8);
-          label("点按装包", sx + 119, sy + 82, 10.5, INK);
+          label(spec.name, sx + 124, sy + 30, 14, CREAM);
+          label("+" + spec.value + " 分", sx + 124, sy + 58, 15, GOLD);
+          box(sx + 74, sy + 92, 98, 34, spec.rarity === 3 ? GOLD : CYAN, 8, INK, 2);
+          label("点按装包", sx + 123, sy + 109, 12, INK);
         }
         g.restore();
         buttons.push({ x: sx, y: sy, w: sw, h: sh, fn: () => takeContainerSlot(slot) });
       } else {
-        box(sx, sy, sw, sh, "#161f33", 10, "#2f4169", 1.8);
-        label("已装入背包 ✓", sx + sw * 0.5, sy + sh * 0.5, 12, "#728bb8");
+        box(sx, sy, sw, sh, "#161f33", 12, "#2f4169", 1.8);
+        label("已装入背包 ✓", sx + sw * 0.5, sy + sh * 0.5, 13, "#728bb8");
       }
     });
 
@@ -1508,10 +1595,38 @@ function drawOverlay() {
       g.restore();
     }
 
-    // Bottom Action Bar
+    // Large Bottom Action Bar
     const hasRevealed = activeContainer.slots.some((s) => s.state === "revealed");
-    button(18, 554, 232, 56, hasRevealed ? "全部拿走  [E]" : "等待搜出...", hasRevealed ? GOLD : "#8d9bb3", () => takeAllRevealed(activeContainer), 16);
-    button(262, 554, 134, 56, "合上  [Esc]", CYAN, closeLootPanel, 15);
+    const takeLabel = hasRevealed ? (inputMode === "pc" ? "全部拿走 [E]" : "全部拿走") : "等待搜出...";
+    const closeLabel = inputMode === "pc" ? "合上 [Esc]" : "合上";
+    button(14, 652, 242, 62, takeLabel, hasRevealed ? GOLD : "#8d9bb3", () => takeAllRevealed(activeContainer), 17);
+    button(266, 652, 140, 62, closeLabel, CYAN, closeLootPanel, 17);
+    return;
+  }
+
+  if (panel === "bag") {
+    box(16, 80, 396, 648, INK, 16);
+    box(12, 76, 396, 648, CREAM, 16, INK, 3.2);
+    label(pack.shape.name, 28, 112, 24, INK, "left");
+    box(282, 96, 110, 34, GOLD, 8, INK, 2.2);
+    label(pack.score + " 分", 337, 113, 16, INK);
+    label("直接按住玩具拖入上方垃圾桶销毁", 210, 152, 12.5, "#3a546e");
+
+    drawBackpackTray(210, 414, 0.96);
+
+    const chosen = pack.selected ? treasures[pack.selected.kind] : null;
+    const chosenVal = pack.selected ? pack.itemValue(pack.selected) : 0;
+    label(
+      chosen
+        ? chosen.name + " · " + chosenVal + " 分" + (chosen.traitDesc ? " · " + chosen.traitDesc : " (选中)")
+        : "点「晃动整理」或拖到上方垃圾桶销毁",
+      210,
+      598,
+      12.5,
+      INK
+    );
+    button(28, 634, 174, 62, "晃动整理", GOLD, () => pack.shake(), 17);
+    button(218, 634, 174, 62, inputMode === "pc" ? "合上 [Tab]" : "合上", CYAN, () => togglePanel("bag"), 17);
     return;
   }
 
@@ -1619,7 +1734,7 @@ function drawOverlay() {
     label("HOW TO PLAY", 99, 141, 11, CREAM);
     label("操作与解密指南", 210, 180, 26, INK);
     const tips = [
-      "📱 手机：左下摇杆移动，右下大按钮搜索 / 交互机关",
+      "📱 手机：任意处按住拖动移动，右上地图，右侧悬浮交互/背包",
       "💻 电脑：WASD 移动，E 交互，Tab/B 背包，M 地图",
       "📦 容器摸金：左背包右容器，随鼓点转动搜出战利品",
       "✨ 特效宝物：炸弹每4拍炸飞、水晶随拍涨分、金钟续命",
@@ -1632,30 +1747,6 @@ function drawOverlay() {
       label(s, 42, 232 + i * 44, 11.8, INK, "left", 800);
     });
     button(76, 544, 262, 54, "知道了，出发！", CYAN, () => { panel = ""; }, 17);
-    return;
-  }
-
-  if (panel === "bag") {
-    label(pack.shape.name, 36, 146, 24, INK, "left");
-    box(274, 130, 104, 32, GOLD, 8, INK, 2.2);
-    label(pack.score + " 分", 326, 146, 16, INK);
-    label("拖动整理空间 · 向上拖入垃圾桶即可销毁", 207, 186, 12.2, "#3a546e");
-
-    drawBackpackTray(210, 394, 0.90);
-
-    const chosen = pack.selected ? treasures[pack.selected.kind] : null;
-    const chosenVal = pack.selected ? pack.itemValue(pack.selected) : 0;
-    label(
-      chosen
-        ? chosen.name + " · " + chosenVal + " 分" + (chosen.traitDesc ? " · " + chosen.traitDesc : " (选中)")
-        : "点「晃动整理」或拖到上方垃圾桶销毁",
-      207,
-      515,
-      12.5,
-      INK
-    );
-    button(34, 538, 166, 52, "晃动整理", GOLD, () => pack.shake(), 16);
-    button(214, 538, 166, 52, inputMode === "pc" ? "合上 [Tab]" : "合上", CYAN, () => togglePanel("bag"), 16);
     return;
   }
 
@@ -1744,9 +1835,10 @@ function draw() {
     }
   }
 
-  box(VIEW.x - 3, VIEW.y - 3, VIEW.w + 6, VIEW.h + 6, INK, 14);
+  const view = getView();
+  box(view.x - 3, view.y - 3, view.w + 6, view.h + 6, INK, 14);
   renderDungeon({
-    view: VIEW,
+    view,
     maze,
     player,
     cam,
@@ -1773,14 +1865,9 @@ function draw() {
   else drawResult();
 
   if (panel) {
-    box(0, 64, W, mode === "run" ? 458 : H - 64, "rgba(12, 17, 32, 0.78)");
-    g.save();
-    if (mode === "run") {
-      g.translate(RUN_PANEL.x, RUN_PANEL.y);
-      g.scale(RUN_PANEL.scale, RUN_PANEL.scale);
-    }
+    box(0, 64, W, H - 64, "rgba(12, 17, 32, 0.82)");
+    buttons = buttons.filter((b) => b.y < 64);
     drawOverlay();
-    g.restore();
   }
   g.restore();
 }
@@ -2133,8 +2220,9 @@ function update(dt) {
   }
 
   if (mouseScreen.inside) {
-    const camPx = cam.x * TILE - VIEW.w * 0.5 - VIEW.x;
-    const camPy = cam.y * TILE - VIEW.h * 0.5 - VIEW.y;
+    const view = getView();
+    const camPx = cam.x * TILE - view.w * 0.5 - view.x;
+    const camPy = cam.y * TILE - view.h * 0.5 - view.y;
     mouseWorld.x = (mouseScreen.x + camPx) / TILE;
     mouseWorld.y = (mouseScreen.y + camPy) / TILE;
   }
@@ -2166,23 +2254,53 @@ function frame() {
 
 function toLogical(e) {
   const rect = canvas.getBoundingClientRect();
-  const x = (e.clientX - rect.left - ox) / zoom;
-  const y = (e.clientY - rect.top - oy) / zoom;
-  if (mode === "run" && panel) {
-    return { x: (x - RUN_PANEL.x) / RUN_PANEL.scale, y: (y - RUN_PANEL.y) / RUN_PANEL.scale };
+  return {
+    x: (e.clientX - rect.left - ox) / zoom,
+    y: (e.clientY - rect.top - oy) / zoom
+  };
+}
+
+function findButtonAt(p, slop = 0) {
+  for (let i = buttons.length - 1; i >= 0; i--) {
+    const b = buttons[i];
+    if (p.x >= b.x - slop && p.y >= b.y - slop && p.x <= b.x + b.w + slop && p.y <= b.y + b.h + slop) {
+      return b;
+    }
   }
-  return { x, y };
+  return null;
+}
+
+function handleWorldTap(p, view) {
+  const camPx = cam.x * TILE - view.w * 0.5 - view.x;
+  const camPy = cam.y * TILE - view.h * 0.5 - view.y;
+  const wx = (p.x + camPx) / TILE;
+  const wy = (p.y + camPy) / TILE;
+  const clicked = getInteractables().find(
+    (t) => Math.hypot(t.wx - wx, t.wy - wy) < 0.85 && Math.hypot(t.wx - player.x, t.wy - player.y) <= t.reach + 0.35
+  );
+  if (clicked) {
+    interact(clicked);
+  } else if (nearestTarget && Math.hypot(nearestTarget.wx - wx, nearestTarget.wy - wy) < 1.2) {
+    interact(nearestTarget);
+  } else {
+    player.yaw = Math.atan2(wx - player.x, wy - player.y);
+    player.swing = 0.85;
+    music.hit("step");
+  }
 }
 
 function updateJoyFromPoint(p) {
-  const dx = p.x - JOY_CENTER.x;
-  const dy = p.y - JOY_CENTER.y;
+  const ox0 = joy.floating ? joy.originX : JOY_CENTER.x;
+  const oy0 = joy.floating ? joy.originY : JOY_CENTER.y;
+  const dx = p.x - ox0;
+  const dy = p.y - oy0;
   const dist = Math.hypot(dx, dy);
-  const maxR = JOY_CENTER.r - 6;
+  const maxR = joy.floating ? 46 : JOY_CENTER.r - 6;
   const clamped = Math.min(dist, maxR);
   const ang = Math.atan2(dy, dx);
-  joy.knobX = JOY_CENTER.x + Math.cos(ang) * clamped;
-  joy.knobY = JOY_CENTER.y + Math.sin(ang) * clamped;
+  joy.knobX = ox0 + Math.cos(ang) * clamped;
+  joy.knobY = oy0 + Math.sin(ang) * clamped;
+  if (dist > 8) joy.moved = true;
   if (dist > 6) {
     joy.vx = (Math.cos(ang) * clamped) / maxR;
     joy.vy = (Math.sin(ang) * clamped) / maxR;
@@ -2205,7 +2323,8 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
-  const btn = buttons.find((b) => p.x >= b.x && p.y >= b.y && p.x <= b.x + b.w && p.y <= b.y + b.h);
+  const downSlop = e.pointerType === "touch" ? 8 : 2;
+  const btn = findButtonAt(p, downSlop);
   if (btn) {
     pointers.set(e.pointerId, { type: "btn", btn });
     return;
@@ -2214,50 +2333,66 @@ canvas.addEventListener("pointerdown", (e) => {
   if ((panel === "bag" || panel === "loot") && isPointInBagTray(p)) {
     const bp = toBagCoords(p);
     bagPointerId = e.pointerId;
-    pack.grab(bp.x, bp.y);
+    const touchRadius = e.pointerType === "touch" ? 36 : 16;
+    pack.grab(bp.x, bp.y, touchRadius);
     pointers.set(e.pointerId, { type: "bag" });
     return;
   }
 
-  if (mode === "run" && !panel && joyPointerId === null && p.x < MAP_HUD.x - 8 && p.y > 524) {
+  const view = getView();
+  if (mode === "run" && !panel && isMobileHud()) {
+    if (p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h) {
+      if (rhythmGame) {
+        hitRhythmRing();
+        return;
+      }
+      if (joyPointerId === null) {
+        joyPointerId = e.pointerId;
+        joy.active = true;
+        joy.floating = true;
+        joy.originX = p.x;
+        joy.originY = p.y;
+        joy.knobX = p.x;
+        joy.knobY = p.y;
+        joy.downX = p.x;
+        joy.downY = p.y;
+        joy.moved = false;
+        joy.vx = 0;
+        joy.vy = 0;
+        pointers.set(e.pointerId, { type: "joy" });
+        return;
+      }
+    }
+  }
+
+  if (mode === "run" && !panel && !isMobileHud() && joyPointerId === null && p.x < MAP_HUD.x - 8 && p.y > 524) {
     joyPointerId = e.pointerId;
     joy.active = true;
+    joy.floating = false;
+    joy.originX = JOY_CENTER.x;
+    joy.originY = JOY_CENTER.y;
     updateJoyFromPoint(p);
     pointers.set(e.pointerId, { type: "joy" });
     return;
   }
 
-  if (mode === "run" && !panel && p.x >= VIEW.x && p.x <= VIEW.x + VIEW.w && p.y >= VIEW.y && p.y <= VIEW.y + VIEW.h) {
+  if (mode === "run" && !panel && p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h) {
     if (rhythmGame) {
       hitRhythmRing();
       return;
     }
-    const camPx = cam.x * TILE - VIEW.w * 0.5 - VIEW.x;
-    const camPy = cam.y * TILE - VIEW.h * 0.5 - VIEW.y;
-    const wx = (p.x + camPx) / TILE;
-    const wy = (p.y + camPy) / TILE;
-    const clicked = getInteractables().find(
-      (t) => Math.hypot(t.wx - wx, t.wy - wy) < 0.85 && Math.hypot(t.wx - player.x, t.wy - player.y) <= t.reach + 0.35
-    );
-    if (clicked) {
-      interact(clicked);
-    } else if (nearestTarget && Math.hypot(nearestTarget.wx - wx, nearestTarget.wy - wy) < 1.2) {
-      interact(nearestTarget);
-    } else {
-      player.yaw = Math.atan2(wx - player.x, wy - player.y);
-      player.swing = 0.85;
-      music.hit("step");
-    }
+    handleWorldTap(p, view);
   }
 });
 
 canvas.addEventListener("pointermove", (e) => {
   const p = toLogical(e);
   if (e.pointerType === "mouse") {
+    const view = getView();
     inputMode = "pc";
     mouseScreen.x = p.x;
     mouseScreen.y = p.y;
-    mouseScreen.inside = p.x >= VIEW.x && p.x <= VIEW.x + VIEW.w && p.y >= VIEW.y && p.y <= VIEW.y + VIEW.h;
+    mouseScreen.inside = p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h;
   }
   if (e.pointerId === joyPointerId) {
     updateJoyFromPoint(p);
@@ -2271,14 +2406,20 @@ function handlePointerEnd(e) {
   const info = pointers.get(e.pointerId);
   pointers.delete(e.pointerId);
 
-  if (e.pointerId === joyPointerId) resetJoy();
+  if (e.pointerId === joyPointerId) {
+    const wasQuickTap = joy.floating && !joy.moved && e.type === "pointerup" && mode === "run" && !panel;
+    const tapPt = { x: joy.downX, y: joy.downY };
+    resetJoy();
+    if (wasQuickTap) handleWorldTap(tapPt, getView());
+  }
   if (e.pointerId === bagPointerId) {
     bagPointerId = null;
     if (e.type === "pointerup" && pack.hoverTrash) {
       const dead = pack.discard();
       if (dead) {
         music.hit("shred");
-        spawnPackDestroyVfx({ x: 210, y: 188, color: dead.color, name: dead.name });
+        const tr = getBagTransform();
+        spawnPackDestroyVfx({ x: tr.cx, y: tr.cy + (188 - 365) * tr.scale, color: dead.color, name: dead.name });
         say("已销毁 " + dead.name);
       }
     } else {
@@ -2288,7 +2429,8 @@ function handlePointerEnd(e) {
   if (info && info.type === "btn" && e.type === "pointerup") {
     const p = toLogical(e);
     const b = info.btn;
-    if (p.x >= b.x && p.y >= b.y && p.x <= b.x + b.w && p.y <= b.y + b.h) {
+    const upSlop = e.pointerType === "touch" ? 16 : 6;
+    if (p.x >= b.x - upSlop && p.y >= b.y - upSlop && p.x <= b.x + b.w + upSlop && p.y <= b.y + b.h + upSlop) {
       b.fn();
     }
   }
