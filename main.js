@@ -51,7 +51,11 @@ let mouseWorld = { x: -999, y: -999 };
 let nearestTarget = null;
 let hoverTarget = null;
 
-let codexSelected = 0;
+const CODEX_ORDER = treasures
+  .map((spec, id) => ({ id, rarity: spec.rarity, value: spec.maxValue || spec.value }))
+  .sort((a, b) => a.rarity - b.rarity || a.value - b.value || a.id - b.id)
+  .map((x) => x.id);
+let codexSelected = CODEX_ORDER[0];
 
 const PACK_MIGRATION = { boot: "slim", hourglass: "strip", twin: "triangle", wide: "circle", king: "hex" };
 function migratePackId(id) {
@@ -61,6 +65,7 @@ function migratePackId(id) {
 
 const now = () => performance.now() / 1000;
 let bankPoints = 0;
+let runsPlayed = 0;
 let ownedPacks = ["slim"];
 let equippedPack = "slim";
 let codex = {};
@@ -69,6 +74,7 @@ try { careerScore = Number(localStorage.getItem("springLaneCareerScore")) || 0; 
 try {
   const bp = localStorage.getItem("springLaneBankPoints");
   bankPoints = bp !== null ? Math.max(0, Number(bp) || 0) : careerScore;
+  runsPlayed = Math.max(0, Number(localStorage.getItem("springLaneRunsPlayed")) || 0);
   const op = JSON.parse(localStorage.getItem("springLaneOwnedPacks") || "null");
   if (Array.isArray(op) && op.length) ownedPacks = Array.from(new Set(["slim", ...op.map(migratePackId)]));
   const eq = migratePackId(localStorage.getItem("springLaneEquippedPack"));
@@ -80,6 +86,7 @@ try {
 function saveMeta() {
   try {
     localStorage.setItem("springLaneBankPoints", String(bankPoints));
+    localStorage.setItem("springLaneRunsPlayed", String(runsPlayed));
     localStorage.setItem("springLaneOwnedPacks", JSON.stringify(ownedPacks));
     localStorage.setItem("springLaneEquippedPack", equippedPack);
     localStorage.setItem("springLaneCodex", JSON.stringify(codex));
@@ -104,7 +111,8 @@ function collectToPack(kind) {
 
 function reset() {
   music.clearCue();
-  maze = newMaze(careerScore);
+  const discoveredCount = Object.keys(codex).filter((k) => codex[k]?.count > 0).length;
+  maze = newMaze(careerScore, { runsPlayed, discoveredCount });
   pack = new ToyPack(equippedPack);
   player = {
     x: maze.start.x,
@@ -183,6 +191,7 @@ function finish(ok) {
   music.clearCue();
   music.setMode("menu");
   music.hit(ok ? "win" : "lose");
+  runsPlayed++;
   if (ok) {
     careerScore += pack.score;
     bankPoints += pack.score;
@@ -1683,15 +1692,17 @@ function drawOverlay() {
     box(262, 122, 120, 30, CYAN, 8, INK, 2.2);
     label("收集 " + discovered + "/" + treasures.length, 322, 137, 13, INK);
 
-    treasures.forEach((spec, id) => {
-      const col = id % 4;
-      const row = Math.floor(id / 4);
+    CODEX_ORDER.forEach((id, slotIdx) => {
+      const spec = treasures[id];
+      const col = slotIdx % 4;
+      const row = Math.floor(slotIdx / 4);
       const cx = 28 + col * 91;
       const cy = 164 + row * 64;
       const entry = codex[String(id)];
       const seen = Boolean(entry && entry.count > 0);
       const sel = codexSelected === id;
       box(cx, cy, 84, 58, seen ? "#222e4f" : "#182038", 8, sel ? GOLD : (seen ? spec.rarityColor : "#3a4a70"), sel ? 2.8 : 1.8);
+      dot(cx + 9, cy + 9, 2.8, spec.rarityColor);
       if (seen) {
         toy(id, cx + 42, cy + 23, 0, 0.36);
         label(spec.name, cx + 42, cy + 48, 9.2, CREAM);
@@ -1720,7 +1731,7 @@ function drawOverlay() {
     } else {
       dot(86, 435, 34, "#141c33", "#415685", 2);
       label("?", 86, 437, 32, "#6c84b3");
-      label("未发现的宝物 #" + (codexSelected + 1), 144, 404, 15, CREAM, "left");
+      label("未发现的宝物 #" + (CODEX_ORDER.indexOf(codexSelected) + 1), 144, 404, 15, CREAM, "left");
       label("稀有度：" + spec.rarityLabel, 144, 432, 12, spec.rarityColor, "left");
       label("前往地牢容器与机关宝箱中搜寻解锁！", 144, 462, 11, "#9ab3d6", "left");
     }

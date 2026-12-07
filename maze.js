@@ -61,8 +61,22 @@ function traceMirrorBeam(mp, cells, W, H) {
   return hitReceiver;
 }
 
-function newMaze(careerScore = 0) {
+function pickWeighted(items, weights) {
+  let sum = 0;
+  for (let i = 0; i < weights.length; i++) sum += Math.max(0, weights[i]);
+  let r = Math.random() * (sum || 1);
+  for (let i = 0; i < items.length; i++) {
+    r -= Math.max(0, weights[i]);
+    if (r <= 0) return items[i];
+  }
+  return items[items.length - 1];
+}
+
+function newMaze(careerScore = 0, meta = {}) {
   // Hidden 3-tier sizing based on player's cumulative extracted score (never exposed in UI)
+  const runsPlayed = Math.max(0, Number(meta.runsPlayed) || 0);
+  const discoveredCount = Math.max(0, Number(meta.discoveredCount) || 0);
+  const prog = Math.min(1, runsPlayed * 0.10 + (careerScore / 3600) * 0.25 + (discoveredCount / 12) * 0.18);
   const tier = careerScore >= 950 ? 2 : careerScore >= 350 ? 1 : 0;
   const W = tier === 0 ? 21 : tier === 1 ? 25 : 29;
   const H = W;
@@ -361,13 +375,31 @@ function newMaze(careerScore = 0) {
   const traps = [];
   const signs = [];
   let clocksSpawned = 0;
+  let goldsSpawned = 0;
   const MAX_CLOCKS_PER_RUN = 1;
-  function clampItem(id) {
-    if (id === 11) {
-      if (clocksSpawned >= MAX_CLOCKS_PER_RUN) return 5;
-      clocksSpawned++;
-    }
+  const maxGolds = prog < 0.28 ? 2 : prog < 0.65 ? 3 : 4;
+  const COMMON = [0, 1];
+  const rareOrd = shuffled([2, 3, 9, 10]);
+  const epicOrd = shuffled([4, 6, 7, 8]);
+  const goldOrd = shuffled([5, 11]);
+  const rareW = [0.64 - 0.36 * prog, 0.24 - 0.02 * prog, 0.09 + 0.16 * prog, 0.03 + 0.22 * prog];
+  const epicW = [0.80 - 0.50 * prog, 0.14 + 0.11 * prog, 0.04 + 0.19 * prog, 0.02 + 0.20 * prog];
+  const goldW = [0.95 - 0.35 * prog, 0.05 + 0.35 * prog];
+
+  function pickRarity(r, allowSafeGold = false) {
+    if (r === 0) return COMMON[Math.floor(Math.random() * COMMON.length)];
+    if (r === 1) return pickWeighted(rareOrd, rareW);
+    if (r === 2) return pickWeighted(epicOrd, epicW);
+    if (goldsSpawned >= maxGolds && !allowSafeGold) return pickWeighted(epicOrd, epicW);
+    let id = pickWeighted(goldOrd, goldW);
+    if (id === 11 && clocksSpawned >= MAX_CLOCKS_PER_RUN) id = 5;
+    if (id === 11) clocksSpawned++;
+    goldsSpawned++;
     return id;
+  }
+
+  function rollLoot(probs, allowSafeGold = false) {
+    return pickRarity(pickWeighted([0, 1, 2, 3], probs), allowSafeGold);
   }
 
   // Candidate rooms for puzzles (exclude start & exit)
@@ -406,7 +438,7 @@ function newMaze(careerScore = 0) {
       const receiver = variant === 0
         ? { x: r.x, y: r.y + 2 }       // needs m1=1, m2=0
         : { x: r.x + 3, y: r.y + 2 };  // needs m1=1, m2=1
-      const rewardItem = clampItem([5, 11, 6, 7][Math.floor(Math.random() * 4)]); // Golden Capsule / Clock / Vinyl / Disco Bomb
+      const rewardItem = rollLoot([0, 0.36 - 0.24 * prog, 0.44 + 0.10 * prog, 0.20 + 0.14 * prog]);
       const mp = {
         id: "mir_" + mirrorPuzzles.length,
         roomId: r.id,
@@ -432,7 +464,7 @@ function newMaze(careerScore = 0) {
       // Solvable Energy Core push puzzle inside 4x4+ room (player always has space on opposite edges)
       const socketX = r.x + 1, socketY = r.y + 1;
       const coreX = r.x + 2, coreY = r.y + 2;
-      const reward = Math.random() < 0.5 ? 5 : 4;
+      const reward = rollLoot([0, 0.56 - 0.32 * prog, 0.34 + 0.20 * prog, 0.10 + 0.12 * prog]);
       corePuzzles.push({
         id: "core_" + corePuzzles.length,
         x: coreX,
@@ -472,7 +504,7 @@ function newMaze(careerScore = 0) {
         id: "light_" + lightPuzzles.length,
         nodes,
         chest: { x: r.x + 1, y: r.y + 2 },
-        reward: Math.random() < 0.5 ? 6 : 2,
+        reward: rollLoot([0, 0.68 - 0.32 * prog, 0.28 + 0.24 * prog, 0.04 + 0.08 * prog]),
         solved: false
       };
       lightPuzzles.push(lp);
@@ -503,7 +535,7 @@ function newMaze(careerScore = 0) {
         demoTimer: 0,
         demoIndex: -1,
         pylons,
-        reward: clampItem(Math.random() < 0.5 ? 11 : 5)
+        reward: rollLoot([0, 0.24 - 0.18 * prog, 0.50 + 0.04 * prog, 0.26 + 0.14 * prog])
       };
       pylonPuzzles.push(con);
       assignedPuzzles++;
@@ -593,7 +625,7 @@ function newMaze(careerScore = 0) {
       x: rm.cx,
       y: rm.cy,
       opened: false,
-      reward: clampItem(rhythmBoxes.length === 0 ? 6 : [5, 8, 7, 11][Math.floor(Math.random() * 4)]),
+      reward: rollLoot([0, 0.52 - 0.28 * prog, 0.38 + 0.16 * prog, 0.10 + 0.12 * prog]),
       label: "节奏盲盒"
     });
   }
@@ -630,18 +662,18 @@ function newMaze(careerScore = 0) {
   // Helper to roll a Loot Container with hidden slots (Delta-Force style)
   function makeContainer(kind, x, y, forcedItems = null) {
     const specs = {
-      toolBox:   { name: "工具箱",     slots: 2, pool: [0, 1, 3, 2, 8, 9, 10] },
-      locker:    { name: "储物柜",     slots: 3, pool: [1, 2, 3, 4, 7, 8, 9, 10] },
-      vinylCase: { name: "潮流唱片箱", slots: 3, pool: [3, 4, 6, 7, 8, 9, 10, 5, 11] },
-      goldSafe:  { name: "黄金保险箱", slots: 3, pool: [6, 7, 8, 5, 11, 5] }
+      toolBox:   { name: "工具箱",     slots: 2, probs: [0.64 - 0.24 * prog, 0.34 + 0.16 * prog, 0.02 + 0.08 * prog, 0] },
+      locker:    { name: "储物柜",     slots: 3, probs: [0.56 - 0.24 * prog, 0.41 + 0.08 * prog, 0.03 + 0.16 * prog, 0] },
+      vinylCase: { name: "潮流唱片箱", slots: 3, probs: [0.28 - 0.16 * prog, 0.62 - 0.22 * prog, 0.09 + 0.34 * prog, 0.01 + 0.04 * prog] },
+      goldSafe:  { name: "黄金保险箱", slots: 3, probs: [0.14 - 0.10 * prog, 0.72 - 0.36 * prog, 0.13 + 0.40 * prog, 0.01 + 0.06 * prog] }
     };
     const spec = specs[kind];
     const list = forcedItems ? forcedItems.slice() : [];
     while (list.length < spec.slots) {
       if (kind === "goldSafe" && list.length === 0) {
-        list.push(clampItem(Math.random() < 0.68 ? (Math.random() < 0.55 ? 5 : 11) : 6)); // guaranteed Epic/Legendary in goldSafe!
+        list.push(rollLoot([0, 0, 0.18 - 0.08 * prog, 0.82 + 0.08 * prog], true));
       } else {
-        list.push(clampItem(spec.pool[Math.floor(Math.random() * spec.pool.length)]));
+        list.push(rollLoot(spec.probs));
       }
     }
     return {
@@ -661,7 +693,7 @@ function newMaze(careerScore = 0) {
     };
   }
 
-  // Guaranteed starter ToolBox right inside Start Room (1 Common + 1 Rare so player hears two distinct search melodies!)
+  // Guaranteed starter ToolBox right inside Start Room
   const startCandidates = [];
   for (let y = startRoom.y; y < startRoom.y + startRoom.h; y++) {
     for (let x = startRoom.x; x < startRoom.x + startRoom.w; x++) {
@@ -671,7 +703,10 @@ function newMaze(careerScore = 0) {
   if (startCandidates.length) {
     const sPick = startCandidates[0];
     occupied.add(idx(sPick.x, sPick.y));
-    containers.push(makeContainer("toolBox", sPick.x, sPick.y, [Math.random() < 0.5 ? 0 : 1, [8, 7, 9, 10][Math.floor(Math.random() * 4)]]));
+    containers.push(makeContainer("toolBox", sPick.x, sPick.y, [
+      pickRarity(0),
+      rollLoot([0.32 - 0.16 * prog, 0.67 + 0.08 * prog, 0.01 + 0.08 * prog, 0])
+    ]));
   }
 
   // Populate Guarded Reward Rooms first with Gold Safes / Vinyl Cases
