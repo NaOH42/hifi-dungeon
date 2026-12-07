@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1,maximum-scale=1,user-scalable=no,viewport-fit=cover">
+  <meta name="openplay-orientation" content="portrait">
+  <title>Hi-Fi Dungeon</title>
+  <style>
+    * { box-sizing: border-box; }
+    html, body {
+      margin: 0;
+      height: 100%;
+      overflow: hidden;
+      background: #101626;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      outline: none;
+      touch-action: none;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+  </style>
+</head>
+<body>
+  <canvas aria-label="Hi-Fi Dungeon，快节奏解密搜宝地牢"></canvas>
+  <script src="vendor/matter.min.js"></script>
+  <script src="maze.js"></script>
+  <script src="sound.js"></script>
+  <script src="pack.js"></script>
+  <script src="hero3d.js"></script>
+  <script src="art.js"></script>
+  <script src="main.js"></script>
+</body>
+</html>
