@@ -7,7 +7,7 @@ const VIEW_PC = { x: 10, y: 68, w: 400, h: 452 };
 const VIEW_MOBILE = { x: 6, y: 66, w: 408, h: 668 };
 const RUN_TIME = 60; // 1-minute strategic heist
 
-let mode = "home"; // "home" | "run" | "end"
+let mode = "intro"; // "intro" | "home" | "run" | "end"
 let panel = "";    // "" | "bag" | "map" | "help"
 let maze, pack, player, cam, shake;
 let deadline = 0, left = RUN_TIME, best = 0, careerScore = 0, won = false;
@@ -177,6 +177,21 @@ function begin() {
   lastProcessedBeat = music.beatIndex();
   say("1 分钟搜宝计时开始！沿着地面箭头寻找撤离电梯");
   spawnPopup(player.x, player.y - 0.5, "GO!!", GOLD, INK, true, 16);
+}
+
+function startIntro() {
+  reset();
+  mode = "intro";
+  panel = "";
+  intro.start();
+  music.start("intro");
+}
+
+function skipIntro() {
+  if (mode !== "intro") return;
+  mode = "home";
+  panel = "";
+  music.setMode("menu");
 }
 
 function finish(ok) {
@@ -892,7 +907,7 @@ function drawHeader(pulse, hype = { level: 0, energy: 0 }) {
   g.fillText(" Dungeon", hiW + 1, 1);
   g.restore();
   label("谜题  " + puzzlesSolved + " / " + maze.totalPuzzles(), 16, 46, 12, GOLD, "left");
-  const secs = Math.max(0, Math.ceil(mode === "home" ? RUN_TIME : left));
+  const secs = Math.max(0, Math.ceil(mode === "home" || mode === "intro" ? RUN_TIME : left));
   const hypeColor = mode === "run" && stasisTimer > 0
     ? "#94a8ff"
     : hype.level >= 3 ? (pulse > 0.45 ? GOLD : PINK) : hype.level === 2 ? GOLD : hype.level === 1 ? "#58f5dc" : CYAN;
@@ -908,6 +923,8 @@ function drawHeader(pulse, hype = { level: 0, energy: 0 }) {
     }
     button(294, 8, 50, 44, "?", CREAM, () => togglePanel("help"), 18);
     button(353, 8, 52, 44, muted ? "静音" : "有声", muted ? "#92a4bc" : CYAN, () => { muted = music.toggle(); }, 13);
+  } else if (mode === "home") {
+    button(312, 10, 94, 42, "🎬 片头", GOLD, startIntro, 13);
   }
 }
 
@@ -1213,16 +1230,25 @@ function drawJuicyWord(text, baseX, baseY, size, topCol, botCol, t, pulse, tilt 
   return cursor;
 }
 
-function drawHome(t, pulse = 0) {
+function drawHome(t, pulse = 0, reveal = 1) {
   const view = getView();
-  box(view.x, view.y, view.w, view.h, "rgba(12, 17, 32, 0.24)", 12);
+  const r = Math.max(0, Math.min(1, reveal));
+  box(view.x, view.y, view.w, view.h, `rgba(12, 17, 32, ${(0.24 * r).toFixed(3)})`, 12);
+  if (r <= 0.02) return;
+
+  g.save();
+  g.globalAlpha = Math.min(1, r * 1.15);
+  const cardScale = 0.86 + 0.14 * r;
+  g.translate(206, 390 + (1 - r) * 18);
+  g.scale(cardScale, cardScale);
+  g.translate(-206, -390);
 
   box(26, 286, 368, 220, INK, 16);
   box(22, 280, 368, 220, CREAM, 16, INK, 3.2);
 
   // Subtle comic burst accent behind the title
   g.save();
-  g.globalAlpha = 0.22 + pulse * 0.14;
+  g.globalAlpha *= 0.22 + pulse * 0.14;
   comicBurst(146, 344, 108, 44, 12, CYAN, "transparent", 0);
   g.restore();
 
@@ -1248,7 +1274,11 @@ function drawHome(t, pulse = 0) {
   label("破解谜题赢加时，搜刮玩具并在 1 分钟内撤离！", 206, 446, 13, INK);
   const curBag = PACK_SHAPES.find((s) => s.id === equippedPack) || PACK_SHAPES[0];
   label("当前背包：" + curBag.name + " · " + curBag.capTag, 206, 472, 11.5, "#3a5678", "center", 800);
+  g.restore();
 
+  g.save();
+  g.globalAlpha = Math.min(1, r * 1.15);
+  g.translate(0, (1 - r) * 220);
   box(0, 524, W, H - 524, "#1a243d");
   g.fillStyle = halftonePattern;
   g.fillRect(0, 524, W, H - 524);
@@ -1261,6 +1291,7 @@ function drawHome(t, pulse = 0) {
   button(24, 656, 178, 38, muted ? "音乐 · 关" : "音乐 · 开", "#98e8dc", () => { muted = music.toggle(); }, 13.5);
   button(218, 656, 178, 38, "玩法与操作", "#ffe588", () => { panel = "help"; }, 13.5);
   label("最高带出：" + best + " 分  ·  可用积分：" + bankPoints, W * 0.5, 718, 13, CREAM, "center", 900);
+  g.restore();
 }
 
 function drawMiniPackShape(shape, x, y, w, h) {
@@ -1834,7 +1865,23 @@ function draw() {
   buttons = [];
 
   box(0, 0, W, H, "#121a2e");
-  drawHeader(pulse, hype);
+  if (mode === "intro" && !intro.isTransitioning()) {
+    intro.draw(g, W, H, pulse, music.isLocked());
+    buttons.push({ x: 320, y: 12, w: 86, h: 32, fn: skipIntro });
+    g.restore();
+    return;
+  }
+
+  const reveal = mode === "intro" ? intro.homeReveal() : 1;
+  if (reveal > 0.02) {
+    g.save();
+    if (reveal < 1) {
+      g.globalAlpha = reveal;
+      g.translate(0, -64 * (1 - reveal));
+    }
+    drawHeader(pulse, hype);
+    g.restore();
+  }
 
   let bunnyTarget = null;
   if (mode === "run" && !panel && !rhythmGame && bunnyTimer > 0) {
@@ -1871,9 +1918,17 @@ function draw() {
     bagCount: pack.items.length
   });
 
-  if (mode === "home") drawHome(t, pulse);
-  else if (mode === "run") { drawViewportHud(pulse); drawControls(pulse, hype); }
-  else drawResult();
+  if (mode === "intro") {
+    intro.drawTransitionOverlay(g, W, H, pulse);
+    drawHome(t, pulse, reveal);
+  } else if (mode === "home") {
+    drawHome(t, pulse, 1);
+  } else if (mode === "run") {
+    drawViewportHud(pulse);
+    drawControls(pulse, hype);
+  } else {
+    drawResult();
+  }
 
   if (panel) {
     box(0, 64, W, H - 64, "rgba(12, 17, 32, 0.82)");
@@ -1890,6 +1945,18 @@ function update(dt) {
   music.setTempoScale(mode === "run" && stasisTimer > 0 ? 0.56 : 1.0);
   music.update(mode === "run" ? left : RUN_TIME, RUN_TIME, dt, mode === "run" ? pack.score : 0);
   flowClock += dt * music.getTempoScale();
+  if (mode === "intro") {
+    intro.update(dt, {
+      onMusicDrop: () => music.setMode("menu"),
+      onFinish: () => { mode = "home"; },
+      onSfx: (name) => music.hit(name)
+    });
+    player.yaw = Math.sin(t * 1.15) * 1.1;
+    player.speed = 0;
+    cam.x = player.x;
+    cam.y = player.y + 1.55;
+    return;
+  }
   if (mode === "home") {
     player.yaw = Math.sin(t * 1.15) * 1.1;
     player.speed = 0;
@@ -2341,6 +2408,15 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
+  if (mode === "intro") {
+    intro.advance({
+      onMusicDrop: () => music.setMode("menu"),
+      onFinish: () => { mode = "home"; },
+      onSfx: (name) => music.hit(name)
+    });
+    return;
+  }
+
   if ((panel === "bag" || panel === "loot") && isPointInBagTray(p)) {
     const bp = toBagCoords(p);
     bagPointerId = e.pointerId;
@@ -2467,6 +2543,18 @@ window.addEventListener("keydown", (e) => {
     else if (key === "a" || key === "arrowleft") bunnyQueuedDir = { dx: -1, dy: 0 };
     else if (key === "d" || key === "arrowright") bunnyQueuedDir = { dx: 1, dy: 0 };
   }
+  if (mode === "intro") {
+    if (key === "escape") {
+      skipIntro();
+    } else if (key === "enter" || key === " ") {
+      intro.advance({
+        onMusicDrop: () => music.setMode("menu"),
+        onFinish: () => { mode = "home"; },
+        onSfx: (name) => music.hit(name)
+      });
+    }
+    return;
+  }
   if (mode === "home" && (key === "enter" || key === " ")) {
     begin();
     return;
@@ -2507,7 +2595,8 @@ window.addEventListener("blur", () => {
 
 reset();
 resize();
-music.start("menu");
+intro.start();
+music.start("intro");
 last = now();
 canvas.tabIndex = 0;
 canvas.focus?.();

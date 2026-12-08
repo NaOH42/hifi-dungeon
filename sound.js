@@ -28,6 +28,13 @@ const music = (() => {
   const melB = [12, 14, 15, 19, 15, 14, 12, 10];
   const melD = [12, 15, 19, 22, 24, 19, 15, 12];
   const stacNotes = [0, 3, 7, 10, 12, 15, 19, 15];
+  // Flat, dry, mischievously quirky single-track sneaky cartoon bassoon/pizzicato loop (32 x 16th steps)
+  const introLine = [
+    52, null, null, 55, 58, null, 57, null,
+    55, null, 54, null, 52, null, 47, null,
+    52, null, 55, null, 59, null, 58, 57,
+    55, null, 54, null, 52, null, null, 47
+  ];
   // Pylon voices locked to E-minor pentatonic (E5, A5, D6)
   const PYLON_NOTES = [76, 81, 86];
 
@@ -58,6 +65,7 @@ const music = (() => {
       name === "brass" ? 0.44 :
       isString ? 0.65 :
       name === "stac" ? 0.14 :
+      name === "sneak" ? 0.20 :
       name === "kick" ? 0.34 :
       name === "tom" ? 0.26 :
       name === "snare" || name === "clap" ? 0.22 :
@@ -114,6 +122,10 @@ const music = (() => {
       } else if (name === "stac") {
         const env = Math.min(1, t * 520) * Math.exp(-t * 25);
         v = (Math.sin(t * f * 6.283) * 0.58 + Math.tanh(Math.sin(t * f * 6.283) * 2.6) * 0.28 + Math.sin(t * f * 12.566) * 0.20) * env;
+      } else if (name === "sneak") {
+        const env = Math.min(1, t * 280) * Math.exp(-t * 14);
+        const tri = 1 - 4 * Math.abs(((t * f + 0.25) % 1) - 0.5);
+        v = (tri * 0.68 + Math.sin(t * f * 18.85) * 0.28 + Math.sin(t * f * 6.283) * 0.24) * env;
       } else {
         v = (Math.sin(t * f * 6.283) + 0.4 * Math.sin(t * f * 14.1) + 0.22 * Math.sin(t * f * 25.1)) * Math.exp(-30 * t);
       }
@@ -185,6 +197,11 @@ const music = (() => {
         play("chime", 83, when, 0.28);
       }
     }
+  }
+
+  function scheduleIntroStep(tickIdx, when) {
+    const n = introLine[tickIdx % introLine.length];
+    if (n !== null) play("sneak", n, when, 0.36);
   }
 
   function scheduleMenuStep(tickIdx, when) {
@@ -461,6 +478,7 @@ const music = (() => {
     },
     start(nextMode = "run") {
       init();
+      const prevMode = modeName;
       modeName = nextMode;
       scoreHype = 0;
       hypeEnergy = 0;
@@ -473,17 +491,21 @@ const music = (() => {
         tick = 0;
         beatAnchors = [];
         fallbackBeat = 0;
-        bpm = customTrack?.bpm || 120;
+        bpm = nextMode === "intro" ? 105 : (customTrack?.bpm || 120);
         next = (ctx ? ctx.currentTime : 0) + 0.04;
         if (ctx) {
           beatAnchors.push({ beat: 0, time: next, nextTime: next + 60 / bpm });
         }
+      } else if (prevMode === "intro" && nextMode !== "intro") {
+        // Snap cleanly to the next bar boundary when launching into the upbeat groove!
+        tick = Math.ceil(tick / 16) * 16;
       }
     },
     setMode(nextMode) {
       this.start(nextMode);
     },
     getMode() { return modeName; },
+    isLocked() { return !ctx || ctx.state !== "running"; },
     stop() {
       on = false;
       scoreHype = 0;
@@ -506,8 +528,9 @@ const music = (() => {
     getTempoScale() { return tempoScale; },
     update(left = 60, total = 60, dt = 0.016, score = 0) {
       if (!on) return;
+      const isIntro = modeName === "intro";
       const isMenu = modeName === "menu";
-      if (isMenu) {
+      if (isIntro || isMenu) {
         scoreHype = 0;
         hypeEnergy = 0;
         tempoScale = 1.0;
@@ -518,10 +541,10 @@ const music = (() => {
         hypeEnergy += (targetEnergy - hypeEnergy) * (1 - Math.exp(-3.2 * Math.max(0.001, dt)));
         tempoScale += (targetTempoScale - tempoScale) * (1 - Math.exp(-9 * Math.max(0.001, dt)));
       }
-      const urgency = isMenu ? 0 : Math.max(0, 1 - left / Math.max(1, total));
-      const finalRush = isMenu ? 0 : Math.max(0, 1 - left / 15);
-      const baseBpm = customTrack?.bpm || 120;
-      const currentBpm = (isMenu ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
+      const urgency = isIntro || isMenu ? 0 : Math.max(0, 1 - left / Math.max(1, total));
+      const finalRush = isIntro || isMenu ? 0 : Math.max(0, 1 - left / 15);
+      const baseBpm = isIntro ? 105 : (customTrack?.bpm || 120);
+      const currentBpm = ((isIntro || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
 
       if (ctx && ctx.state === "running") {
         if (next < ctx.currentTime - 0.14) next = ctx.currentTime + 0.02;
@@ -533,11 +556,13 @@ const music = (() => {
             const qBeat = Math.floor(tick / 4);
             beatAnchors.push({ beat: qBeat, time: next, nextTime: next + beat });
             if (beatAnchors.length > 6) beatAnchors.shift();
-            if (!isMenu) scheduleCueAtQuarterBeat(qBeat, next);
+            if (!isIntro && !isMenu) scheduleCueAtQuarterBeat(qBeat, next);
           }
           const tickBeatPos = tick / 4;
-          const suppressMelody = !isMenu && isMelodyOverriddenAt(tickBeatPos);
-          if (isMenu) {
+          const suppressMelody = !isIntro && !isMenu && isMelodyOverriddenAt(tickBeatPos);
+          if (isIntro) {
+            scheduleIntroStep(tick, next);
+          } else if (isMenu) {
             scheduleMenuStep(tick, next);
           } else {
             if (suppressMelody && activeCue?.kind === "search") {
@@ -707,6 +732,16 @@ const music = (() => {
         [76, 79, 83, 88, 91].forEach((n, i) => play("chime", n, t + i * 0.07, 0.34));
       } else if (type === "lose") {
         [64, 62, 59, 52].forEach((n, i) => play("bass", n, t + i * 0.1, 0.42));
+      } else if (type === "kickImpact") {
+        play("kick", 0, t, 0.65);
+        play("snare", 0, t + 0.015, 0.44);
+        play("zap", 68, t + 0.03, 0.28);
+      } else if (type === "thud") {
+        play("kick", 0, t, 0.56);
+        play("tom", 44, t + 0.02, 0.42);
+      } else if (type === "scanWake") {
+        [76, 83, 88, 95].forEach((n, i) => play("chime", n, t + i * 0.05, 0.28));
+        play("pluck", 64, t, 0.24);
       } else {
         play("tap", 64, t, 0.15);
       }
