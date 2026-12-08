@@ -1947,7 +1947,7 @@ function update(dt) {
   flowClock += dt * music.getTempoScale();
   if (mode === "intro") {
     intro.update(dt, {
-      onMusicDrop: () => music.setMode("menu"),
+      onMusicDrop: () => music.setMode("introBuild"),
       onFinish: () => { mode = "home"; },
       onSfx: (name) => music.hit(name)
     });
@@ -2410,7 +2410,7 @@ canvas.addEventListener("pointerdown", (e) => {
 
   if (mode === "intro") {
     intro.advance({
-      onMusicDrop: () => music.setMode("menu"),
+      onMusicDrop: () => music.setMode("introBuild"),
       onFinish: () => { mode = "home"; },
       onSfx: (name) => music.hit(name)
     });
@@ -2548,7 +2548,7 @@ window.addEventListener("keydown", (e) => {
       skipIntro();
     } else if (key === "enter" || key === " ") {
       intro.advance({
-        onMusicDrop: () => music.setMode("menu"),
+        onMusicDrop: () => music.setMode("introBuild"),
         onFinish: () => { mode = "home"; },
         onSfx: (name) => music.hit(name)
       });

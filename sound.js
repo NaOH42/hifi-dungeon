@@ -7,6 +7,7 @@ const music = (() => {
   let scoreHype = 0, hypeEnergy = 0;
   let tempoScale = 1.0, targetTempoScale = 1.0;
   let modeName = "menu";
+  let buildTick = 0;
   let activeCue = null; // { kind: "pylon" | "rhythm" | "search", startBeat, endBeat, seq?, countBeats?, onStep?, firedMask, chain?, goldStreak? }
   let duckMelodyUntilBeat = -1;
   let customTrack = null; // Optional { bpm, lengthBeats, events: [{ beat, instr, note, gain }] }
@@ -202,6 +203,40 @@ const music = (() => {
   function scheduleIntroStep(tickIdx, when) {
     const n = introLine[tickIdx % introLine.length];
     if (n !== null) play("sneak", n, when, 0.36);
+  }
+
+  function scheduleIntroBuildStep(bt, when) {
+    const s = bt % 16;
+    const bar = Math.floor(bt / 16);
+    const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
+    const r = chordRoots[progIdx];
+    const chord = chordStabs[progIdx];
+
+    if (bar === 0) {
+      // Bar 0: pure drum heartbeat pulse waking up the rhythm
+      if (s === 0 || s === 4 || s === 8 || s === 12) {
+        play("kick", 0, when, 0.42 + (bt / 15) * 0.14);
+      }
+      if (bt >= 8 && (s === 10 || s === 14)) {
+        play("hat", 0, when + 0.008, 0.10);
+      }
+      return;
+    }
+
+    // Bar 1+: full menu drum groove + bass enters
+    if (s === 0 || s === 10) play("kick", 0, when, 0.56);
+    if (s === 4 || s === 12) play("snare", 0, when, 0.24);
+    if (s % 4 === 2) play("hat", 0, when + 0.008, 0.13);
+    if (s === 0 || s === 8) play("bass", r, when, bar === 1 ? (s === 0 ? 0.38 : 0.48) : 0.54);
+
+    if (bar >= 2) {
+      // Bar 2: chord plucks + crisp snare pickup into full menu groove
+      if (s === 2 || s === 9) {
+        chord.slice(0, 2).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.14));
+      }
+      if (s === 14) play("snare", 0, when, 0.20);
+      if (s === 15) play("snare", 0, when, 0.28);
+    }
   }
 
   function scheduleMenuStep(tickIdx, when) {
@@ -480,6 +515,7 @@ const music = (() => {
       init();
       const prevMode = modeName;
       modeName = nextMode;
+      buildTick = 0;
       scoreHype = 0;
       hypeEnergy = 0;
       tempoScale = 1.0;
@@ -491,12 +527,15 @@ const music = (() => {
         tick = 0;
         beatAnchors = [];
         fallbackBeat = 0;
-        bpm = nextMode === "intro" ? 105 : (customTrack?.bpm || 120);
+        bpm = nextMode === "intro" ? 105 : nextMode === "introBuild" ? 112 : (customTrack?.bpm || 120);
         next = (ctx ? ctx.currentTime : 0) + 0.04;
         if (ctx) {
           beatAnchors.push({ beat: 0, time: next, nextTime: next + 60 / bpm });
         }
-      } else if (prevMode === "intro" && nextMode !== "intro") {
+      } else if (prevMode === "intro" && nextMode === "introBuild") {
+        // Snap cleanly to the next quarter-beat so the first kick drum lands seamlessly!
+        tick = Math.ceil(tick / 4) * 4;
+      } else if ((prevMode === "intro" || prevMode === "introBuild") && nextMode !== "intro" && nextMode !== "introBuild") {
         // Snap cleanly to the next bar boundary when launching into the upbeat groove!
         tick = Math.ceil(tick / 16) * 16;
       }
@@ -529,8 +568,9 @@ const music = (() => {
     update(left = 60, total = 60, dt = 0.016, score = 0) {
       if (!on) return;
       const isIntro = modeName === "intro";
+      const isBuild = modeName === "introBuild";
       const isMenu = modeName === "menu";
-      if (isIntro || isMenu) {
+      if (isIntro || isBuild || isMenu) {
         scoreHype = 0;
         hypeEnergy = 0;
         tempoScale = 1.0;
@@ -541,28 +581,35 @@ const music = (() => {
         hypeEnergy += (targetEnergy - hypeEnergy) * (1 - Math.exp(-3.2 * Math.max(0.001, dt)));
         tempoScale += (targetTempoScale - tempoScale) * (1 - Math.exp(-9 * Math.max(0.001, dt)));
       }
-      const urgency = isIntro || isMenu ? 0 : Math.max(0, 1 - left / Math.max(1, total));
-      const finalRush = isIntro || isMenu ? 0 : Math.max(0, 1 - left / 15);
-      const baseBpm = isIntro ? 105 : (customTrack?.bpm || 120);
-      const currentBpm = ((isIntro || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
+      const urgency = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / Math.max(1, total));
+      const finalRush = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / 15);
+      const baseBpm = isIntro ? 105 : isBuild ? 112 + 8 * Math.min(1, buildTick / 16) : (customTrack?.bpm || 120);
+      const currentBpm = ((isIntro || isBuild || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
 
       if (ctx && ctx.state === "running") {
         if (next < ctx.currentTime - 0.14) next = ctx.currentTime + 0.02;
         while (next < ctx.currentTime + 0.12) {
-          bpm = currentBpm;
+          bpm = modeName === "introBuild" ? 112 + 8 * Math.min(1, buildTick / 16) : currentBpm;
           const s = tick % 16;
           const beat = 60 / bpm;
           if (s % 4 === 0) {
             const qBeat = Math.floor(tick / 4);
             beatAnchors.push({ beat: qBeat, time: next, nextTime: next + beat });
             if (beatAnchors.length > 6) beatAnchors.shift();
-            if (!isIntro && !isMenu) scheduleCueAtQuarterBeat(qBeat, next);
+            if (!isIntro && modeName !== "introBuild" && modeName !== "menu") scheduleCueAtQuarterBeat(qBeat, next);
           }
           const tickBeatPos = tick / 4;
-          const suppressMelody = !isIntro && !isMenu && isMelodyOverriddenAt(tickBeatPos);
-          if (isIntro) {
+          const suppressMelody = !isIntro && modeName !== "introBuild" && modeName !== "menu" && isMelodyOverriddenAt(tickBeatPos);
+          if (modeName === "intro") {
             scheduleIntroStep(tick, next);
-          } else if (isMenu) {
+          } else if (modeName === "introBuild") {
+            scheduleIntroBuildStep(buildTick, next);
+            buildTick++;
+            if (buildTick >= 48) {
+              modeName = "menu";
+              tick = Math.ceil((tick + 1) / 16) * 16 - 1;
+            }
+          } else if (modeName === "menu") {
             scheduleMenuStep(tick, next);
           } else {
             if (suppressMelody && activeCue?.kind === "search") {
@@ -580,7 +627,12 @@ const music = (() => {
         fallbackBeat = getBeatPos();
       } else {
         bpm = currentBpm;
-        fallbackBeat += Math.max(0, dt) * (bpm / 60);
+        const stepDelta = Math.max(0, dt) * (bpm / 60);
+        fallbackBeat += stepDelta;
+        if (modeName === "introBuild") {
+          buildTick += stepDelta * 4;
+          if (buildTick >= 48) modeName = "menu";
+        }
       }
 
       syncCueCallbacks(getBeatPos());
