@@ -851,32 +851,40 @@ function newMaze(careerScore = 0, meta = {}) {
   }
 
   // Directional Exit Floor Signposts along shortest path from Start -> Exit
-  const dExit = bfsDist(exit.x, exit.y);
-  const pathTiles = [];
-  let px = startRoom.cx, py = startRoom.cy;
-  for (let step = 0; step < 120; step++) {
-    if (px === exit.x && py === exit.y) break;
-    let bestN = null, bestD = dExit[idx(px, py)];
-    for (const [ox, oy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
-      const nx = px + ox, ny = py + oy;
-      if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
-      const nd = dExit[idx(nx, ny)];
-      if (nd !== -1 && nd < bestD) {
-        bestD = nd;
-        bestN = { x: nx, y: ny, dx: ox, dy: oy };
+  function refreshExitSigns() {
+    signs.length = 0;
+    if (isSolidAtTile(exit.x, exit.y)) return;
+    const blocked = new Set();
+    for (const gate of gates) if (!gate.open) blocked.add(idx(gate.x, gate.y));
+    for (const core of corePuzzles) if (!core.solved) blocked.add(idx(core.x, core.y));
+    const dExit = bfsDist(exit.x, exit.y, blocked);
+    const pathTiles = [];
+    let px = startRoom.cx, py = startRoom.cy;
+    for (let step = 0; step < 120; step++) {
+      if (px === exit.x && py === exit.y) break;
+      let bestN = null, bestD = dExit[idx(px, py)];
+      for (const [ox, oy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+        const nx = px + ox, ny = py + oy;
+        if (nx < 0 || ny < 0 || nx >= W || ny >= H) continue;
+        const nd = dExit[idx(nx, ny)];
+        if (nd !== -1 && nd < bestD) {
+          bestD = nd;
+          bestN = { x: nx, y: ny, dx: ox, dy: oy };
+        }
       }
+      if (!bestN) break;
+      if (!occupied.has(idx(px, py)) && step > 1) {
+        pathTiles.push({ x: px, y: py, dx: bestN.dx, dy: bestN.dy });
+      }
+      px = bestN.x;
+      py = bestN.y;
     }
-    if (!bestN) break;
-    if (!occupied.has(idx(px, py)) && step > 1) {
-      pathTiles.push({ x: px, y: py, dx: bestN.dx, dy: bestN.dy });
+    const signInterval = Math.max(4, Math.floor(pathTiles.length / (3 + tier)));
+    for (let i = 2; i < pathTiles.length - 1; i += signInterval) {
+      signs.push(pathTiles[i]);
     }
-    px = bestN.x;
-    py = bestN.y;
   }
-  const signInterval = Math.max(4, Math.floor(pathTiles.length / (3 + tier)));
-  for (let i = 2; i < pathTiles.length - 1; i += signInterval) {
-    signs.push(pathTiles[i]);
-  }
+  refreshExitSigns();
 
   // Fog of War state: explored = permanently recorded, visible = active vision radius
   const explored = new Uint8Array(W * H);
@@ -1011,6 +1019,7 @@ function newMaze(careerScore = 0, meta = {}) {
     bunnyTraps: traps.filter((t) => t.kind === "bunny"),
     rhythmBoxes,
     signs,
+    refreshExitSigns,
     explored,
     visible,
     revealAnim,

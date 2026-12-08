@@ -10,6 +10,8 @@ const RUN_TIME = 60; // 1-minute strategic heist
 let mode = "intro"; // "intro" | "home" | "run" | "end"
 let panel = "";    // "" | "bag" | "map" | "help"
 let maze, pack, player, cam, shake;
+let dungeonReady = false;
+let homeExitAnim = 0;
 let deadline = 0, left = RUN_TIME, best = 0, careerScore = 0, won = false;
 let last = 0, zoom = 1, ox = 0, oy = 0, scaleDpr = 1;
 let muted = false;
@@ -44,7 +46,11 @@ const joy = {
   moved: false
 };
 const isMobileHud = () => inputMode === "touch";
-const getView = () => (mode === "run" && isMobileHud() ? VIEW_MOBILE : VIEW_PC);
+const getView = () => (isMobileHud() && (mode === "run" || mode === "home" || mode === "intro") ? VIEW_MOBILE : VIEW_PC);
+function getHomeCamOffsetY() {
+  const view = getView();
+  return (view.y + view.h * 0.5 - 188) / TILE;
+}
 let bagPointerId = null;
 let mouseScreen = { x: -999, y: -999, inside: false };
 let mouseWorld = { x: -999, y: -999 };
@@ -129,7 +135,10 @@ function reset() {
     hop: null,
     hopZ: 0
   };
-  cam = { x: player.x, y: player.y };
+  cam = {
+    x: player.x,
+    y: player.y + (mode === "home" || mode === "intro" ? getHomeCamOffsetY() : 0)
+  };
   shake = { x: 0, y: 0, mag: 0 };
   popups = [];
   particles = [];
@@ -151,6 +160,8 @@ function reset() {
   messageUntil = 0;
   nearestTarget = null;
   hoverTarget = null;
+  dungeonReady = true;
+  homeExitAnim = 0;
   resetJoy();
 }
 
@@ -168,7 +179,40 @@ function resetJoy() {
 }
 
 function begin() {
-  reset();
+  const fromHome = mode === "home" && dungeonReady && Boolean(maze);
+  if (fromHome) {
+    music.clearCue();
+    if (!pack || pack.shape.id !== equippedPack || pack.items.length > 0) {
+      pack = new ToyPack(equippedPack);
+    }
+    shake = { x: 0, y: 0, mag: 0 };
+    popups = [];
+    particles = [];
+    packEffects = [];
+    searchChain = 0;
+    goldStreak = 0;
+    lastSearchTime = -99;
+    goldFlash = 0;
+    lootVfx = [];
+    stasisTimer = 0;
+    bunnyTimer = 0;
+    bunnyQueuedDir = null;
+    rhythmGame = null;
+    activeContainer = null;
+    puzzlesSolved = 0;
+    message = "";
+    messageUntil = 0;
+    nearestTarget = null;
+    hoverTarget = null;
+    resetJoy();
+    homeExitAnim = 1.0;
+  } else {
+    reset();
+    cam.x = player.x;
+    cam.y = player.y;
+    homeExitAnim = 0;
+  }
+  dungeonReady = false;
   mode = "run";
   panel = "";
   left = RUN_TIME;
@@ -180,9 +224,13 @@ function begin() {
 }
 
 function startIntro() {
-  reset();
   mode = "intro";
   panel = "";
+  if (!dungeonReady || !maze) reset();
+  else {
+    cam.x = player.x;
+    cam.y = player.y + getHomeCamOffsetY();
+  }
   intro.start();
   music.start("intro");
 }
@@ -216,8 +264,8 @@ function finish(ok) {
       best = pack.score;
       try { localStorage.setItem("springLaneBest", String(best)); } catch {}
     }
-    saveMeta();
   }
+  saveMeta();
 }
 
 function say(s, dur = 2.3) {
@@ -378,12 +426,9 @@ function beginNextContainerSlot(ctr) {
 }
 
 function openContainer(ctr) {
+  if (rhythmGame) return;
   pack.release();
   resetJoy();
-  if (rhythmGame) {
-    rhythmGame = null;
-    music.clearCue();
-  }
   activeContainer = ctr;
   panel = "loot";
   lastSearchTime = now();
@@ -443,6 +488,7 @@ function takeAllRevealed(ctr) {
 }
 
 function togglePanel(v) {
+  if (rhythmGame) return;
   if (panel === "loot") {
     closeLootPanel();
     if (!v || v === "loot") return;
@@ -450,10 +496,6 @@ function togglePanel(v) {
   pack.release();
   resetJoy();
   panel = panel === v ? "" : v;
-  if (panel && rhythmGame) {
-    rhythmGame = null;
-    music.clearCue();
-  }
 }
 
 function grantPuzzleReward(tx, ty, itemKind, bonusSec, popText, color) {
@@ -694,6 +736,7 @@ function interact(explicitTarget = null) {
     for (const gt of maze.gates) {
       if (gt.kind === "flip") gt.open = gt.channel === sw.state;
     }
+    maze.refreshExitSigns();
     music.hit("switch");
     addShake(4);
     spawnBurst(sw.x + 0.5, sw.y + 0.5, sw.state === 0 ? CYAN : ORANGE, 12, true);
@@ -727,6 +770,7 @@ function interact(explicitTarget = null) {
     }
   } else if (target.kind === "core") {
     const c = target.obj;
+    const oldX = c.x, oldY = c.y;
     const dxRaw = c.x + 0.5 - player.x;
     const dyRaw = c.y + 0.5 - player.y;
     const dx = Math.abs(dxRaw) >= Math.abs(dyRaw) ? Math.sign(dxRaw) : 0;
@@ -760,6 +804,7 @@ function interact(explicitTarget = null) {
       c.solved = true;
       grantPuzzleReward(c.chest.x, c.chest.y, c.reward, 7, "⚡ 供电完成!", GOLD);
     }
+    if (c.x !== oldX || c.y !== oldY) maze.refreshExitSigns();
   } else if (target.kind === "console") {
     startConsoleDemo(target.obj);
   } else if (target.kind === "pylon") {
@@ -1230,11 +1275,12 @@ function drawJuicyWord(text, baseX, baseY, size, topCol, botCol, t, pulse, tilt 
   return cursor;
 }
 
-function drawHome(t, pulse = 0, reveal = 1) {
+function drawHome(t, pulse = 0, reveal = 1, interactive = true) {
   const view = getView();
   const r = Math.max(0, Math.min(1, reveal));
-  box(view.x, view.y, view.w, view.h, `rgba(12, 17, 32, ${(0.24 * r).toFixed(3)})`, 12);
+  box(view.x, view.y, view.w, view.h, `rgba(12, 17, 32, ${(0.14 * r).toFixed(3)})`, 12);
   if (r <= 0.02) return;
+  const savedBtnCount = buttons.length;
 
   g.save();
   g.globalAlpha = Math.min(1, r * 1.15);
@@ -1292,6 +1338,7 @@ function drawHome(t, pulse = 0, reveal = 1) {
   button(218, 656, 178, 38, "玩法与操作", "#ffe588", () => { panel = "help"; }, 13.5);
   label("最高带出：" + best + " 分  ·  可用积分：" + bankPoints, W * 0.5, 718, 13, CREAM, "center", 900);
   g.restore();
+  if (!interactive) buttons.length = savedBtnCount;
 }
 
 function drawMiniPackShape(shape, x, y, w, h) {
@@ -1340,7 +1387,7 @@ function drawBackpackTray(cx, cy, scale) {
 
   // Overhead Comic Trash Can Zone (y: 158..218, generous clearance above shaking box!)
   const trashHot = pack.hoverTrash;
-  box(78, 158, 264, 60, trashHot ? "#ff3c83" : "#1c2642", 12, trashHot ? GOLD : "#4e6799", trashHot ? 3.2 : 2.2);
+  box(PACK_TRASH.x, PACK_TRASH.y, PACK_TRASH.w, PACK_TRASH.h, trashHot ? "#ff3c83" : "#1c2642", 12, trashHot ? GOLD : "#4e6799", trashHot ? 3.2 : 2.2);
   g.save();
   g.setLineDash([7, 6]);
   g.strokeStyle = trashHot ? CREAM : "rgba(255, 246, 219, 0.25)";
@@ -1920,12 +1967,24 @@ function draw() {
 
   if (mode === "intro") {
     intro.drawTransitionOverlay(g, W, H, pulse);
-    drawHome(t, pulse, reveal);
+    drawHome(t, pulse, reveal, false);
   } else if (mode === "home") {
-    drawHome(t, pulse, 1);
+    drawHome(t, pulse, 1, true);
   } else if (mode === "run") {
-    drawViewportHud(pulse);
-    drawControls(pulse, hype);
+    const enterAlpha = homeExitAnim > 0 ? Math.min(1, (1 - homeExitAnim) * 1.35) : 1;
+    if (enterAlpha < 1) {
+      g.save();
+      g.globalAlpha = enterAlpha;
+      drawViewportHud(pulse);
+      drawControls(pulse, hype);
+      g.restore();
+    } else {
+      drawViewportHud(pulse);
+      drawControls(pulse, hype);
+    }
+    if (homeExitAnim > 0.01) {
+      drawHome(t, pulse, homeExitAnim, false);
+    }
   } else {
     drawResult();
   }
@@ -1954,17 +2013,18 @@ function update(dt) {
     player.yaw = Math.sin(t * 1.15) * 1.1;
     player.speed = 0;
     cam.x = player.x;
-    cam.y = player.y + 1.55;
+    cam.y = player.y + getHomeCamOffsetY();
     return;
   }
   if (mode === "home") {
     player.yaw = Math.sin(t * 1.15) * 1.1;
     player.speed = 0;
     cam.x = player.x;
-    cam.y = player.y + 1.55;
+    cam.y = player.y + getHomeCamOffsetY();
     return;
   }
   if (mode !== "run") return;
+  if (homeExitAnim > 0) homeExitAnim = Math.max(0, homeExitAnim - dt * 3.1);
 
   left = Math.max(0, deadline - t);
   if (left <= 0) {
@@ -2099,8 +2159,8 @@ function update(dt) {
         lastSearchTime = t;
         const sIdx = activeContainer.slots.indexOf(cur);
         const cx = 305, cy = 192 + sIdx * 114 + 52;
+        goldStreak = spec.rarity === 3 ? goldStreak + 1 : 0;
         if (spec.rarity === 3) {
-          goldStreak++;
           goldFlash = 1.0;
           addShake(6 + Math.min(5, goldStreak * 2));
           music.hit("reveal", 3, goldStreak - 1);
@@ -2494,6 +2554,10 @@ function handlePointerEnd(e) {
   }
   if (e.pointerId === bagPointerId) {
     bagPointerId = null;
+    if (e.type === "pointerup" && pack.target) {
+      const bp = toBagCoords(toLogical(e));
+      pack.move(bp.x, bp.y);
+    }
     if (e.type === "pointerup" && pack.hoverTrash) {
       const dead = pack.discard();
       if (dead) {
@@ -2557,10 +2621,6 @@ window.addEventListener("keydown", (e) => {
     else {
       pack.release();
       panel = "";
-      if (rhythmGame) {
-        rhythmGame = null;
-        music.clearCue();
-      }
     }
   } else if (panel === "loot" && (key === "e" || key === " ")) {
     takeAllRevealed(activeContainer);

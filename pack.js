@@ -94,6 +94,8 @@ const PACK_SHAPES = [
 ];
 for (const sh of PACK_SHAPES) sh.cavity = polyBounds(sh.poly);
 
+const PACK_TRASH = { x: 78, y: 158, w: 264, h: 60 };
+
 class ToyPack {
   constructor(shapeId = "slim") {
     const { Engine, Bodies, Body, Composite } = Matter;
@@ -221,7 +223,8 @@ class ToyPack {
     const c = this.shape.cavity;
     const poly = this.shape.poly;
     this.dragPos = { x, y };
-    this.hoverTrash = y < c.minY - 14 && x >= 60 && x <= 360;
+    const trash = PACK_TRASH;
+    this.hoverTrash = x >= trash.x && x <= trash.x + trash.w && y >= trash.y && y <= trash.y + trash.h;
     let tx = Math.max(c.minX + 6, Math.min(c.maxX - 6, x));
     let ty = Math.max(c.minY + 6, Math.min(c.maxY - 6, y));
     if (!pointInPoly(tx, ty, poly)) {

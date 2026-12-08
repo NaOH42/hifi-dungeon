@@ -9,6 +9,7 @@ const music = (() => {
   let modeName = "menu";
   let buildTick = 0;
   let runStartTick = 0;
+  let runBlend = 1;
   let activeCue = null; // { kind: "pylon" | "rhythm" | "search", startBeat, endBeat, seq?, countBeats?, onStep?, firedMask, chain?, goldStreak? }
   let duckMelodyUntilBeat = -1;
   let customTrack = null; // Optional { bpm, lengthBeats, events: [{ beat, instr, note, gain }] }
@@ -290,12 +291,14 @@ const music = (() => {
 
   function scheduleProceduralStep(tickIdx, when, left, suppressMelody) {
     const s = tickIdx % 16;
+    const globalBar = Math.floor(tickIdx / 16);
     const bar = Math.floor(Math.max(0, tickIdx - runStartTick) / 16) % 32;
     const section = Math.floor(bar / 8); // 0=A, 1=B, 2=C (Breakdown), 3=D (Chorus)
-    const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
+    const progIdx = (globalBar % 4) * 2 + (s >= 8 ? 1 : 0);
     const r = chordRoots[progIdx];
     const chord = chordStabs[progIdx];
     const isFillBar = bar % 8 === 7;
+    const b = runBlend; // 0 = exact Menu groove, 1 = full Run Lv0 groove
 
     // Score-gated hype layers (strictly 0 when scoreHype === 0!)
     if (s === 0 && bar > 0 && ((scoreHype >= 1 && bar % 8 === 0) || (scoreHype >= 3 && bar % 4 === 0))) {
@@ -308,44 +311,61 @@ const music = (() => {
       if (s === 14) play("tom", 49, when, 0.46);
       if (s === 15) play("snare", 0, when, 0.52);
     } else if (section === 2) {
-      if (s === 0 || s === 10) play("kick", 0, when, 0.78);
+      if (s === 0 || s === 10) play("kick", 0, when, 0.56 + 0.22 * b);
       if (s === 8) {
         if (scoreHype >= 1) play("clap", 0, when, 0.40 + scoreHype * 0.02);
-        else play("snare", 0, when, 0.34);
+        else play("snare", 0, when, 0.24 + 0.10 * b);
       }
-      if (s % 4 === 2 || (scoreHype >= 2 && s % 2 === 0)) play("hat", 0, when + 0.008, scoreHype >= 2 ? 0.16 : 0.17);
+      if (s % 4 === 2 || (scoreHype >= 2 && s % 2 === 0)) play("hat", 0, when + 0.008, scoreHype >= 2 ? 0.16 : 0.13 + 0.04 * b);
     } else {
-      if (s === 0 || s === 6 || s === 10 || (scoreHype >= 2 && s === 14)) {
-        play("kick", 0, when, 0.78);
+      if (s === 0 || s === 10 || (scoreHype >= 2 && s === 14)) {
+        play("kick", 0, when, 0.56 + 0.22 * b);
+      } else if (s === 6 && b > 0.15) {
+        play("kick", 0, when, 0.78 * b);
       }
       if (s === 4 || s === 12) {
-        play("snare", 0, when, 0.44);
+        play("snare", 0, when, 0.24 + 0.20 * b);
         if (scoreHype >= 1) play("clap", 0, when + 0.004, 0.22 + scoreHype * 0.03);
       }
       if (scoreHype >= 2) {
         play("hat", 0, when + (s % 2 ? 0.008 : 0), s % 4 === 0 ? 0.20 : 0.10);
-      } else if (s % 2 === 0 || (left < 15 && s % 4 === 3) || (scoreHype === 1 && s % 4 === 2)) {
-        play("hat", 0, when + (s % 4 ? 0.01 : 0), s % 4 ? 0.12 : 0.2);
+      } else if (s % 4 === 2) {
+        play("hat", 0, when + 0.008, 0.13 - 0.01 * b);
+      } else if (s % 4 === 0 && b > 0.12) {
+        play("hat", 0, when, 0.20 * b);
+      } else if (left < 15 && s % 4 === 3) {
+        play("hat", 0, when + 0.01, 0.12);
       }
     }
 
-    // Bass ALWAYS plays uninterrupted (octave hype jumps strictly gated on scoreHype >= 2 / 3)!
+    // Bass ALWAYS plays uninterrupted (smoothly morphs from Menu 2-hit bass into Run syncopation!)
     if (section === 2) {
       if (s === 0 || s === 3 || s === 8 || s === 11) {
-        play("bass", r + (s >= 8 && scoreHype >= 1 ? 12 : 0), when, 0.72);
+        play("bass", r + (s >= 8 && scoreHype >= 1 ? 12 : 0), when, 0.54 + 0.18 * b);
       }
-    } else if ([0, 3, 7, 10, 14].includes(s)) {
-      const oct = (scoreHype >= 2 && s === 14) || (scoreHype >= 3 && s === 7)
-        ? 12
-        : (s === 7 ? 7 : s === 14 ? 10 : 0);
-      play("bass", r + oct, when, 0.76);
+    } else {
+      if (s === 0) {
+        play("bass", r, when, 0.54 + 0.22 * b);
+      } else if (s === 8 && b < 0.85) {
+        play("bass", r, when, 0.54 * (1 - b));
+      } else if ([3, 7, 10, 14].includes(s) && b > 0.1) {
+        const oct = (scoreHype >= 2 && s === 14) || (scoreHype >= 3 && s === 7)
+          ? 12
+          : (s === 7 ? 7 : s === 14 ? 10 : 0);
+        play("bass", r + oct, when, 0.76 * b);
+      }
     }
 
     // Upper melodic layers: cleanly replaced during puzzle stem-override cues!
     if (suppressMelody) return;
 
-    if (section !== 2 && (s === 2 || s === 9 || s === 14)) {
-      chord.slice(0, 3).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.19));
+    if (section !== 2 && (s === 2 || s === 9)) {
+      const pGain = 0.14 + 0.05 * b;
+      play("pluck", chord[0], when, pGain);
+      play("pluck", chord[1], when + 0.008, pGain);
+      if (b > 0.2) play("pluck", chord[2], when + 0.016, 0.19 * b);
+    } else if (section !== 2 && s === 14 && b > 0.2) {
+      chord.slice(0, 3).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.19 * b));
     } else if (section === 2 && s % 2 === 0) {
       play("pluck", chord[(s / 2) % chord.length] + 12, when, 0.2);
     }
@@ -360,16 +380,16 @@ const music = (() => {
     }
 
     if (section === 0 && [0, 6, 11].includes(s)) {
-      const ln = r + 24 + melA[(bar + (s === 6 ? 2 : s === 11 ? 4 : 0)) % melA.length];
-      play("lead", ln, when, 0.17);
+      const ln = r + 24 + melA[((globalBar % 8) + (s === 6 ? 2 : s === 11 ? 4 : 0)) % melA.length];
+      play("lead", ln, when, 0.13 + 0.04 * b);
       if (scoreHype >= 2) play("chime", Math.min(100, ln + 12), when + 0.006, 0.11);
     } else if (section === 1 && [0, 3, 6, 10, 14].includes(s)) {
       const ln = r + 24 + melB[(bar + s) % melB.length];
       play("lead", ln, when, 0.19);
       if (scoreHype >= 2 && (s === 0 || s === 6 || s === 11)) play("chime", Math.min(100, ln + 12), when + 0.006, 0.11);
     } else if (section === 2 && [4, 12].includes(s)) {
-      play("lead", r + 24 + melA[bar % melA.length], when, 0.16);
-      if (scoreHype >= 1) play("chime", r + 36 + melA[bar % melA.length], when, 0.20);
+      play("lead", r + 24 + melA[(globalBar % 8) % melA.length], when, 0.16);
+      if (scoreHype >= 1) play("chime", r + 36 + melA[(globalBar % 8) % melA.length], when, 0.20);
       if (scoreHype >= 3) play("chime", Math.min(102, chord[2] + 24), when + 0.008, 0.15);
     } else if (section === 3 && [0, 2, 6, 8, 11, 14].includes(s)) {
       const ln = r + 24 + melD[(bar + s) % melD.length];
@@ -545,6 +565,7 @@ const music = (() => {
     },
     start(nextMode = "run") {
       init();
+      const prevMode = modeName;
       modeName = nextMode;
       buildTick = 0;
       scoreHype = 0;
@@ -554,12 +575,18 @@ const music = (() => {
       activeCue = null;
       duckMelodyUntilBeat = -1;
       if (nextMode === "run") {
-        runStartTick = Math.floor(tick / 16) * 16;
+        // Anchor to current 4-bar chord phrase so chord & melA continue seamlessly without resetting!
+        runStartTick = Math.floor(tick / 64) * 64;
+        runBlend = on && (prevMode === "menu" || prevMode === "introBuild") ? 0 : 1;
+      } else if (nextMode === "intro") {
+        runBlend = 1;
+        bpm = 88;
       }
       if (!on) {
         on = true;
         tick = 0;
         runStartTick = 0;
+        runBlend = 1;
         beatAnchors = [];
         fallbackBeat = 0;
         bpm = nextMode === "intro" ? 88 : (customTrack?.bpm || 120);
@@ -614,12 +641,20 @@ const music = (() => {
       const finalRush = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / 15);
       const buildRamp = 88 + 32 * (1 - Math.pow(1 - Math.min(1, buildTick / 32), 2));
       const baseBpm = isIntro ? 88 : isBuild ? buildRamp : (customTrack?.bpm || 120);
-      const currentBpm = ((isIntro || isBuild || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
+      const targetBpm = ((isIntro || isBuild || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
+      if (isIntro) {
+        bpm = 88;
+      } else if (!isBuild) {
+        bpm += (targetBpm - bpm) * (1 - Math.exp(-4.5 * Math.max(0.001, dt)));
+        if (Math.abs(targetBpm - bpm) < 0.05) bpm = targetBpm;
+      }
 
       if (ctx && ctx.state === "running") {
         if (next < ctx.currentTime - 0.14) next = ctx.currentTime + 0.02;
         while (next < ctx.currentTime + 0.12) {
-          bpm = modeName === "introBuild" ? (88 + 32 * (1 - Math.pow(1 - Math.min(1, buildTick / 32), 2))) : currentBpm;
+          if (modeName === "introBuild") {
+            bpm = 88 + 32 * (1 - Math.pow(1 - Math.min(1, buildTick / 32), 2));
+          }
           const s = tick % 16;
           const beat = 60 / bpm;
           if (s % 4 === 0) {
@@ -649,18 +684,21 @@ const music = (() => {
             } else {
               scheduleProceduralStep(tick, next, left, suppressMelody);
             }
+            if (runBlend < 1) runBlend = Math.min(1, runBlend + 1 / 32);
           }
           tick++;
           next += beat / 4;
         }
         fallbackBeat = getBeatPos();
       } else {
-        bpm = currentBpm;
+        if (isBuild) bpm = buildRamp;
         const stepDelta = Math.max(0, dt) * (bpm / 60);
         fallbackBeat += stepDelta;
         if (modeName === "introBuild") {
           buildTick += stepDelta * 4;
           if (buildTick >= 48) modeName = "menu";
+        } else if (modeName === "run" && runBlend < 1) {
+          runBlend = Math.min(1, runBlend + (stepDelta * 4) / 32);
         }
       }
 
