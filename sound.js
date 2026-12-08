@@ -27,6 +27,7 @@ const music = (() => {
   const melA = [0, 3, 7, 10, 12, 10, 7, 3];
   const melB = [12, 14, 15, 19, 15, 14, 12, 10];
   const melD = [12, 15, 19, 22, 24, 19, 15, 12];
+  const stacNotes = [0, 3, 7, 10, 12, 15, 19, 15];
   // Pylon voices locked to E-minor pentatonic (E5, A5, D6)
   const PYLON_NOTES = [76, 81, 86];
 
@@ -56,6 +57,7 @@ const music = (() => {
       name === "crash" ? 0.62 :
       name === "brass" ? 0.44 :
       isString ? 0.65 :
+      name === "stac" ? 0.14 :
       name === "kick" ? 0.34 :
       name === "tom" ? 0.26 :
       name === "snare" || name === "clap" ? 0.22 :
@@ -109,6 +111,9 @@ const music = (() => {
       } else if (name === "zap") {
         const sweep = f * (1.2 - t * 2.2);
         v = (Math.sign(Math.sin(t * sweep * 6.283)) * 0.45 + n * 0.32) * Math.exp(-t * 10);
+      } else if (name === "stac") {
+        const env = Math.min(1, t * 520) * Math.exp(-t * 25);
+        v = (Math.sin(t * f * 6.283) * 0.58 + Math.tanh(Math.sin(t * f * 6.283) * 2.6) * 0.28 + Math.sin(t * f * 12.566) * 0.20) * env;
       } else {
         v = (Math.sin(t * f * 6.283) + 0.4 * Math.sin(t * f * 14.1) + 0.22 * Math.sin(t * f * 25.1)) * Math.exp(-30 * t);
       }
@@ -286,6 +291,28 @@ const music = (() => {
       const ln = r + 24 + melD[(bar + s) % melD.length];
       play("lead", ln, when, 0.21);
       if (scoreHype >= 2 && (s === 0 || s === 6 || s === 11)) play("chime", Math.min(100, ln + 12), when + 0.006, 0.11);
+    }
+
+    // Crisp short staccato melodic riffs unlocked at high hype tiers (Lv 2 & Lv 3)
+    if (scoreHype >= 2 && section !== 2 && (s === 3 || s === 5 || s === 13 || s === 15)) {
+      const ci = s === 3 ? 1 : s === 5 ? 2 : s === 13 ? 3 : 2;
+      play("stac", Math.min(98, chord[ci] + 12), when, scoreHype >= 3 ? 0.18 : 0.15);
+    }
+    if (scoreHype >= 3) {
+      if (section === 2) {
+        if (s % 2 === 1) {
+          play("stac", Math.min(100, chord[((s - 1) / 2) % chord.length] + 24), when, 0.15);
+        }
+      } else {
+        if (bar % 2 === 1 && [1, 2, 7, 8, 9, 10, 11, 14].includes(s)) {
+          play("stac", Math.min(102, r + 24 + stacNotes[(bar + s) % stacNotes.length]), when, 0.17);
+        } else if (bar % 2 === 0 && (s === 1 || s === 7)) {
+          play("stac", Math.min(100, chord[s === 1 ? 2 : 3] + 12), when, 0.16);
+        }
+        if (s === 15) {
+          play("stac", Math.min(102, chord[3] + 24), when + 0.005, 0.16);
+        }
+      }
     }
   }
 
@@ -486,8 +513,8 @@ const music = (() => {
         tempoScale = 1.0;
         targetTempoScale = 1.0;
       } else {
-        scoreHype = score >= 480 ? 3 : score >= 280 ? 2 : score >= 120 ? 1 : 0;
-        const targetEnergy = Math.min(1, Math.max(scoreHype / 3, score / 560));
+        scoreHype = score >= 1350 ? 3 : score >= 750 ? 2 : score >= 300 ? 1 : 0;
+        const targetEnergy = Math.min(1, Math.max(scoreHype / 3, score / 1500));
         hypeEnergy += (targetEnergy - hypeEnergy) * (1 - Math.exp(-3.2 * Math.max(0.001, dt)));
         tempoScale += (targetTempoScale - tempoScale) * (1 - Math.exp(-9 * Math.max(0.001, dt)));
       }
