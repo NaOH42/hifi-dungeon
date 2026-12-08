@@ -8,6 +8,7 @@ const music = (() => {
   let tempoScale = 1.0, targetTempoScale = 1.0;
   let modeName = "menu";
   let buildTick = 0;
+  let runStartTick = 0;
   let activeCue = null; // { kind: "pylon" | "rhythm" | "search", startBeat, endBeat, seq?, countBeats?, onStep?, firedMask, chain?, goldStreak? }
   let duckMelodyUntilBeat = -1;
   let customTrack = null; // Optional { bpm, lengthBeats, events: [{ beat, instr, note, gain }] }
@@ -201,38 +202,65 @@ const music = (() => {
   }
 
   function scheduleIntroStep(tickIdx, when) {
-    const n = introLine[tickIdx % introLine.length];
-    if (n !== null) play("sneak", n, when, 0.36);
-  }
-
-  function scheduleIntroBuildStep(bt, when) {
-    const s = bt % 16;
-    const bar = Math.floor(bt / 16);
+    // Slower, quirky, drumless base stem built on the EXACT main-theme chords & melA!
+    const s = tickIdx % 16;
+    const bar = Math.floor(tickIdx / 16) % 8;
     const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
     const r = chordRoots[progIdx];
     const chord = chordStabs[progIdx];
 
-    if (bar === 0) {
-      // Bar 0: pure drum heartbeat pulse waking up the rhythm
+    if (s === 0 || s === 8) play("sneak", r + 12, when, 0.34);
+    else if (s === 14) play("sneak", r + 10, when, 0.22);
+
+    if (s === 2 || s === 9) {
+      chord.slice(0, 2).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.11));
+    }
+    if ([0, 6, 11].includes(s)) {
+      play("sneak", r + 24 + melA[(bar + (s === 6 ? 2 : s === 11 ? 4 : 0)) % melA.length], when, 0.16);
+    }
+  }
+
+  function scheduleIntroBuildStep(tickIdx, bt, when) {
+    // Preserves tickIdx chord/bar continuity while layering drums -> bass -> pluck -> lead smoothly!
+    const s = tickIdx % 16;
+    const bar = Math.floor(tickIdx / 16) % 8;
+    const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
+    const r = chordRoots[progIdx];
+    const chord = chordStabs[progIdx];
+    const stageBar = Math.floor(bt / 16);
+
+    if (stageBar === 0) {
+      // Bar 0: base motif continues + Kick heartbeat enters -> Hat joins halfway
       if (s === 0 || s === 4 || s === 8 || s === 12) {
-        play("kick", 0, when, 0.42 + (bt / 15) * 0.14);
+        play("kick", 0, when, 0.40 + (bt / 15) * 0.16);
       }
       if (bt >= 8 && (s === 10 || s === 14)) {
         play("hat", 0, when + 0.008, 0.10);
       }
+      if (s === 0 || s === 8) {
+        play("sneak", r + 12, when, 0.24);
+        play("bass", r, when, 0.24);
+      }
+      if (s === 2 || s === 9) {
+        chord.slice(0, 2).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.12));
+      }
       return;
     }
 
-    // Bar 1+: full menu drum groove + bass enters
+    // Bar 1+: full Menu drum groove + warm Bassline + Plucks
     if (s === 0 || s === 10) play("kick", 0, when, 0.56);
     if (s === 4 || s === 12) play("snare", 0, when, 0.24);
     if (s % 4 === 2) play("hat", 0, when + 0.008, 0.13);
-    if (s === 0 || s === 8) play("bass", r, when, bar === 1 ? (s === 0 ? 0.38 : 0.48) : 0.54);
+    if (s === 0 || s === 8) play("bass", r, when, stageBar === 1 ? 0.44 : 0.54);
+    if (s === 2 || s === 9) {
+      chord.slice(0, 2).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.14));
+    }
 
-    if (bar >= 2) {
-      // Bar 2: chord plucks + crisp snare pickup into full menu groove
-      if (s === 2 || s === 9) {
-        chord.slice(0, 2).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.14));
+    if (stageBar >= 2) {
+      // Bar 2: Lead motif wakes in + subtle snare pickup seamlessly into full Menu
+      if ([0, 6, 11].includes(s)) {
+        const gain = 0.08 + ((bt - 32) / 15) * 0.05;
+        play("lead", r + 24 + melA[(bar + (s === 6 ? 2 : s === 11 ? 4 : 0)) % melA.length], when, gain);
       }
       if (s === 14) play("snare", 0, when, 0.20);
       if (s === 15) play("snare", 0, when, 0.28);
@@ -262,49 +290,52 @@ const music = (() => {
 
   function scheduleProceduralStep(tickIdx, when, left, suppressMelody) {
     const s = tickIdx % 16;
-    const bar = Math.floor(tickIdx / 16) % 32;
+    const bar = Math.floor(Math.max(0, tickIdx - runStartTick) / 16) % 32;
     const section = Math.floor(bar / 8); // 0=A, 1=B, 2=C (Breakdown), 3=D (Chorus)
     const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
     const r = chordRoots[progIdx];
     const chord = chordStabs[progIdx];
     const isFillBar = bar % 8 === 7;
 
-    // Drums ALWAYS play uninterrupted!
-    if (s === 0 && (bar % 8 === 0 || (scoreHype >= 3 && bar % 4 === 0))) {
+    // Score-gated hype layers (strictly 0 when scoreHype === 0!)
+    if (s === 0 && bar > 0 && ((scoreHype >= 1 && bar % 8 === 0) || (scoreHype >= 3 && bar % 4 === 0))) {
       play("crash", 0, when, 0.22);
     }
 
-    if (isFillBar && s >= 12) {
+    if (isFillBar && s >= 12 && scoreHype >= 1) {
       if (s === 12) play("snare", 0, when, 0.46);
       if (s === 13) play("tom", 54, when, 0.44);
       if (s === 14) play("tom", 49, when, 0.46);
       if (s === 15) play("snare", 0, when, 0.52);
     } else if (section === 2) {
       if (s === 0 || s === 10) play("kick", 0, when, 0.78);
-      if (s === 8) play("clap", 0, when, 0.42 + scoreHype * 0.02);
+      if (s === 8) {
+        if (scoreHype >= 1) play("clap", 0, when, 0.40 + scoreHype * 0.02);
+        else play("snare", 0, when, 0.34);
+      }
       if (s % 4 === 2 || (scoreHype >= 2 && s % 2 === 0)) play("hat", 0, when + 0.008, scoreHype >= 2 ? 0.16 : 0.17);
     } else {
-      if (s === 0 || s === 6 || s === 10 || (section === 3 && s === 14) || (scoreHype >= 2 && s === 14)) {
+      if (s === 0 || s === 6 || s === 10 || (scoreHype >= 2 && s === 14)) {
         play("kick", 0, when, 0.78);
       }
       if (s === 4 || s === 12) {
         play("snare", 0, when, 0.44);
-        if (section >= 1 || scoreHype >= 1) play("clap", 0, when + 0.004, 0.22 + scoreHype * 0.03);
+        if (scoreHype >= 1) play("clap", 0, when + 0.004, 0.22 + scoreHype * 0.03);
       }
-      if (section === 3 || scoreHype >= 2) {
+      if (scoreHype >= 2) {
         play("hat", 0, when + (s % 2 ? 0.008 : 0), s % 4 === 0 ? 0.20 : 0.10);
       } else if (s % 2 === 0 || (left < 15 && s % 4 === 3) || (scoreHype === 1 && s % 4 === 2)) {
         play("hat", 0, when + (s % 4 ? 0.01 : 0), s % 4 ? 0.12 : 0.2);
       }
     }
 
-    // Bass ALWAYS plays uninterrupted!
+    // Bass ALWAYS plays uninterrupted (octave hype jumps strictly gated on scoreHype >= 2 / 3)!
     if (section === 2) {
       if (s === 0 || s === 3 || s === 8 || s === 11) {
-        play("bass", r + (s >= 8 ? 12 : 0), when, 0.72);
+        play("bass", r + (s >= 8 && scoreHype >= 1 ? 12 : 0), when, 0.72);
       }
     } else if ([0, 3, 7, 10, 14].includes(s)) {
-      const oct = ((section === 3 || scoreHype >= 2) && s === 14) || (section === 3 && s === 7) || (scoreHype >= 3 && s === 7)
+      const oct = (scoreHype >= 2 && s === 14) || (scoreHype >= 3 && s === 7)
         ? 12
         : (s === 7 ? 7 : s === 14 ? 10 : 0);
       play("bass", r + oct, when, 0.76);
@@ -323,8 +354,8 @@ const music = (() => {
       play("chime", chord[3] + 12, when + 0.006, 0.10 + scoreHype * 0.02);
     }
 
-    if ((section === 1 || section === 3 || scoreHype >= 2) && (s === 0 || s === 6 || ((section === 3 || scoreHype >= 3) && s === 11))) {
-      const brassGain = section === 3 ? 0.15 : (section === 0 ? (scoreHype === 3 ? 0.13 : 0.10) : 0.12);
+    if (scoreHype >= 2 && (s === 0 || s === 6 || (scoreHype >= 3 && s === 11))) {
+      const brassGain = scoreHype >= 3 ? 0.15 : 0.11;
       chord.forEach((n, i) => play("brass", n, when + i * 0.006, brassGain));
     }
 
@@ -337,7 +368,8 @@ const music = (() => {
       play("lead", ln, when, 0.19);
       if (scoreHype >= 2 && (s === 0 || s === 6 || s === 11)) play("chime", Math.min(100, ln + 12), when + 0.006, 0.11);
     } else if (section === 2 && [4, 12].includes(s)) {
-      play("chime", r + 36 + melA[bar % melA.length], when, 0.22);
+      play("lead", r + 24 + melA[bar % melA.length], when, 0.16);
+      if (scoreHype >= 1) play("chime", r + 36 + melA[bar % melA.length], when, 0.20);
       if (scoreHype >= 3) play("chime", Math.min(102, chord[2] + 24), when + 0.008, 0.15);
     } else if (section === 3 && [0, 2, 6, 8, 11, 14].includes(s)) {
       const ln = r + 24 + melD[(bar + s) % melD.length];
@@ -513,7 +545,6 @@ const music = (() => {
     },
     start(nextMode = "run") {
       init();
-      const prevMode = modeName;
       modeName = nextMode;
       buildTick = 0;
       scoreHype = 0;
@@ -522,22 +553,20 @@ const music = (() => {
       targetTempoScale = 1.0;
       activeCue = null;
       duckMelodyUntilBeat = -1;
+      if (nextMode === "run") {
+        runStartTick = Math.floor(tick / 16) * 16;
+      }
       if (!on) {
         on = true;
         tick = 0;
+        runStartTick = 0;
         beatAnchors = [];
         fallbackBeat = 0;
-        bpm = nextMode === "intro" ? 105 : nextMode === "introBuild" ? 112 : (customTrack?.bpm || 120);
+        bpm = nextMode === "intro" ? 88 : (customTrack?.bpm || 120);
         next = (ctx ? ctx.currentTime : 0) + 0.04;
         if (ctx) {
           beatAnchors.push({ beat: 0, time: next, nextTime: next + 60 / bpm });
         }
-      } else if (prevMode === "intro" && nextMode === "introBuild") {
-        // Snap cleanly to the next quarter-beat so the first kick drum lands seamlessly!
-        tick = Math.ceil(tick / 4) * 4;
-      } else if ((prevMode === "intro" || prevMode === "introBuild") && nextMode !== "intro" && nextMode !== "introBuild") {
-        // Snap cleanly to the next bar boundary when launching into the upbeat groove!
-        tick = Math.ceil(tick / 16) * 16;
       }
     },
     setMode(nextMode) {
@@ -583,13 +612,14 @@ const music = (() => {
       }
       const urgency = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / Math.max(1, total));
       const finalRush = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / 15);
-      const baseBpm = isIntro ? 105 : isBuild ? 112 + 8 * Math.min(1, buildTick / 16) : (customTrack?.bpm || 120);
+      const buildRamp = 88 + 32 * (1 - Math.pow(1 - Math.min(1, buildTick / 32), 2));
+      const baseBpm = isIntro ? 88 : isBuild ? buildRamp : (customTrack?.bpm || 120);
       const currentBpm = ((isIntro || isBuild || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
 
       if (ctx && ctx.state === "running") {
         if (next < ctx.currentTime - 0.14) next = ctx.currentTime + 0.02;
         while (next < ctx.currentTime + 0.12) {
-          bpm = modeName === "introBuild" ? 112 + 8 * Math.min(1, buildTick / 16) : currentBpm;
+          bpm = modeName === "introBuild" ? (88 + 32 * (1 - Math.pow(1 - Math.min(1, buildTick / 32), 2))) : currentBpm;
           const s = tick % 16;
           const beat = 60 / bpm;
           if (s % 4 === 0) {
@@ -603,11 +633,10 @@ const music = (() => {
           if (modeName === "intro") {
             scheduleIntroStep(tick, next);
           } else if (modeName === "introBuild") {
-            scheduleIntroBuildStep(buildTick, next);
+            scheduleIntroBuildStep(tick, buildTick, next);
             buildTick++;
             if (buildTick >= 48) {
               modeName = "menu";
-              tick = Math.ceil((tick + 1) / 16) * 16 - 1;
             }
           } else if (modeName === "menu") {
             scheduleMenuStep(tick, next);

@@ -529,11 +529,13 @@ const intro = (() => {
     rbox(g, 24, H - 27, W - 48, 8, 4, "#243152");
     rbox(g, 24, H - 27, (W - 48) * pct, 8, 4, tNow >= 11.7 ? CYAN : GOLD);
 
-    g.fillStyle = "rgba(255, 246, 219, 0.72)";
-    g.font = '800 11px "Microsoft YaHei","PingFang SC",system-ui,sans-serif';
-    g.textAlign = "left";
-    g.textBaseline = "middle";
-    g.fillText(audioLocked ? "🔊 点按屏幕开启音效 / 下一幕" : "点按屏幕快进剧情", 24, 28);
+    if (audioLocked) {
+      g.fillStyle = "rgba(255, 246, 219, 0.72)";
+      g.font = '800 11px "Microsoft YaHei","PingFang SC",system-ui,sans-serif';
+      g.textAlign = "left";
+      g.textBaseline = "middle";
+      g.fillText("🔊 轻点任意处开声", 24, 28);
+    }
 
     rbox(g, 320, 12, 86, 32, 9, GOLD, CREAM, 2);
     g.fillStyle = INK;

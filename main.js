@@ -2408,14 +2408,7 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
-  if (mode === "intro") {
-    intro.advance({
-      onMusicDrop: () => music.setMode("introBuild"),
-      onFinish: () => { mode = "home"; },
-      onSfx: (name) => music.hit(name)
-    });
-    return;
-  }
+  if (mode === "intro") return;
 
   if ((panel === "bag" || panel === "loot") && isPointInBagTray(p)) {
     const bp = toBagCoords(p);
@@ -2544,15 +2537,7 @@ window.addEventListener("keydown", (e) => {
     else if (key === "d" || key === "arrowright") bunnyQueuedDir = { dx: 1, dy: 0 };
   }
   if (mode === "intro") {
-    if (key === "escape") {
-      skipIntro();
-    } else if (key === "enter" || key === " ") {
-      intro.advance({
-        onMusicDrop: () => music.setMode("introBuild"),
-        onFinish: () => { mode = "home"; },
-        onSfx: (name) => music.hit(name)
-      });
-    }
+    if (key === "escape") skipIntro();
     return;
   }
   if (mode === "home" && (key === "enter" || key === " ")) {
@@ -2597,6 +2582,10 @@ reset();
 resize();
 intro.start();
 music.start("intro");
+const unlockAudioOnGesture = () => music.unlock();
+window.addEventListener("pointerdown", unlockAudioOnGesture, { capture: true, passive: true });
+window.addEventListener("touchstart", unlockAudioOnGesture, { capture: true, passive: true });
+window.addEventListener("keydown", unlockAudioOnGesture, { capture: true, passive: true });
 last = now();
 canvas.tabIndex = 0;
 canvas.focus?.();
