@@ -78,10 +78,22 @@ function newMaze(careerScore = 0, meta = {}) {
   const discoveredCount = Math.max(0, Number(meta.discoveredCount) || 0);
   const prog = Math.min(1, runsPlayed * 0.10 + (careerScore / 3600) * 0.25 + (discoveredCount / 12) * 0.18);
   const tier = careerScore >= 950 ? 2 : careerScore >= 350 ? 1 : 0;
+  const mechStage =
+    careerScore >= 1600 ? 4 :
+    careerScore >= 1000 ? 3 :
+    careerScore >= 550  ? 2 :
+    careerScore >= 200  ? 1 : 0;
+  const stageCfg = [
+    { puzzles: 1, rbox: 1, flip: false, lasers: 0, traps: 0, trapKinds: [],                  deck: () => ["lights", "lights"] },
+    { puzzles: 2, rbox: 1, flip: false, lasers: 1, traps: 1, trapKinds: ["stasis"],          deck: () => ["core", "lights", "lights"] },
+    { puzzles: 3, rbox: 2, flip: true,  lasers: 2, traps: 2, trapKinds: ["bunny", "stasis"], deck: () => ["pylons", ...shuffled(["core", "lights"]), "lights"] },
+    { puzzles: 4, rbox: 2, flip: true,  lasers: 3, traps: 3, trapKinds: ["bunny", "stasis"], deck: () => ["mirror", ...shuffled(["pylons", "core", "lights"]), "lights"] },
+    { puzzles: 5, rbox: 3, flip: true,  lasers: 4, traps: 4, trapKinds: ["bunny", "stasis"], deck: () => shuffled(["mirror", "lights", "core", "pylons", "mirror", "lights"]) }
+  ][mechStage];
   const W = tier === 0 ? 21 : tier === 1 ? 25 : 29;
   const H = W;
   const targetRooms = tier === 0 ? 9 : tier === 1 ? 12 : 15;
-  const targetPuzzles = tier === 0 ? 3 : tier === 1 ? 4 : 5;
+  const targetPuzzles = stageCfg.puzzles;
   const idx = (x, y) => y * W + x;
 
   // Tile types: 0 = wall, 1 = normal floor, 2 = special/vault floor, 3 = low bumper pillar
@@ -259,10 +271,11 @@ function newMaze(careerScore = 0, meta = {}) {
     }
     return false;
   }
+  const guardedTarget = stageCfg.traps > 0 ? Math.max(2, stageCfg.traps) : 1;
   let candGuarded = shuffled(rooms.filter((r) => r.id !== startRoom.id && r.id !== exitRoom.id && hasMstChoke(r)));
-  if (candGuarded.length < 2) {
+  if (candGuarded.length < guardedTarget) {
     for (const rm of rooms) {
-      if (candGuarded.length >= 2) break;
+      if (candGuarded.length >= guardedTarget) break;
       if (rm.id === startRoom.id || rm.id === exitRoom.id || candGuarded.some((g) => g.id === rm.id)) continue;
       const inRm = (x, y) => x >= rm.x && x < rm.x + rm.w && y >= rm.y && y < rm.y + rm.h;
       const perim = [];
@@ -290,7 +303,7 @@ function newMaze(careerScore = 0, meta = {}) {
     }
   }
   candGuarded.sort((a, b) => (deg[a.id] === 1 ? 0 : 1) - (deg[b.id] === 1 ? 0 : 1));
-  const guardedRooms = candGuarded.slice(0, 2 + tier);
+  const guardedRooms = candGuarded.slice(0, guardedTarget);
   const guardedRoomIds = new Set(guardedRooms.map((r) => r.id));
   const guardedDoorTiles = new Set();
   for (const gr of guardedRooms) {
@@ -416,8 +429,8 @@ function newMaze(careerScore = 0, meta = {}) {
     }
   }
 
-  // Diverse puzzle type deck (shuffled so each run varies!)
-  const puzzleDeck = shuffled(["mirror", "lights", "core", "pylons", "mirror", "lights"]);
+  // Progressive puzzle type deck driven by cumulative careerScore (mechStage)
+  const puzzleDeck = stageCfg.deck();
   let assignedPuzzles = 0;
 
   for (const pType of puzzleDeck) {
@@ -558,7 +571,7 @@ function newMaze(careerScore = 0, meta = {}) {
     }
   }
 
-  const switchRoom = midRooms.find((rm) => !usedRooms.has(rm.id));
+  const switchRoom = stageCfg.flip ? midRooms.find((rm) => !usedRooms.has(rm.id)) : null;
   if (switchRoom && safeChokes.length >= 1) {
     usedRooms.add(switchRoom.id);
     const flipState = Math.random() < 0.5 ? 0 : 1;
@@ -600,22 +613,24 @@ function newMaze(careerScore = 0, meta = {}) {
       laserCandidates.push({ x, y, axis: hWalls ? "h" : "v" });
     }
   }
-  const laserTargetCount = tier + 2;
-  for (const lc of shuffled(laserCandidates)) {
-    if (lasers.length >= laserTargetCount) break;
-    if (lasers.some((l) => Math.hypot(l.x - lc.x, l.y - lc.y) < 4)) continue;
-    lasers.push({
-      id: "laser_" + lasers.length,
-      x: lc.x,
-      y: lc.y,
-      axis: lc.axis,
-      phase: (lasers.length % 2) * 2,
-      color: lasers.length % 2 ? "#ff5e3a" : "#ff3c83"
-    });
+  const laserTargetCount = stageCfg.lasers;
+  if (laserTargetCount > 0) {
+    for (const lc of shuffled(laserCandidates)) {
+      if (lasers.length >= laserTargetCount) break;
+      if (lasers.some((l) => Math.hypot(l.x - lc.x, l.y - lc.y) < 4)) continue;
+      lasers.push({
+        id: "laser_" + lasers.length,
+        x: lc.x,
+        y: lc.y,
+        axis: lc.axis,
+        phase: (lasers.length % 2) * 2,
+        color: lasers.length % 2 ? "#ff5e3a" : "#ff3c83"
+      });
+    }
   }
 
   // Place Rhythm Timing Boxes in remaining treasure rooms
-  const rboxCount = tier + 2;
+  const rboxCount = stageCfg.rbox;
   for (const rm of midRooms) {
     if (rhythmBoxes.length >= rboxCount) break;
     if (usedRooms.has(rm.id)) continue;
@@ -776,11 +791,13 @@ function newMaze(careerScore = 0, meta = {}) {
   }
 
   // Place Traps (bunny & stasis) STRICTLY on verified mandatory doorway chokepoints of reward rooms
-  const trapTargetCount = 2 + tier;
-  const candidateRewardRooms = [
-    ...guardedRooms,
-    ...rooms.filter((rm) => rm.id !== startRoom.id && rm.id !== exitRoom.id && !guardedRoomIds.has(rm.id) && roomHasReward(rm))
-  ];
+  const trapTargetCount = stageCfg.traps;
+  const candidateRewardRooms = trapTargetCount > 0
+    ? [
+      ...guardedRooms,
+      ...rooms.filter((rm) => rm.id !== startRoom.id && rm.id !== exitRoom.id && !guardedRoomIds.has(rm.id) && roomHasReward(rm))
+    ]
+    : [];
   for (const rm of candidateRewardRooms) {
     if (traps.length >= trapTargetCount) break;
     const inRm = (x, y) => x >= rm.x && x < rm.x + rm.w && y >= rm.y && y < rm.y + rm.h;
@@ -827,7 +844,7 @@ function newMaze(careerScore = 0, meta = {}) {
       }
     }
     if (picked) {
-      const kind = traps.length % 2 === 0 ? "bunny" : "stasis";
+      const kind = stageCfg.trapKinds[traps.length % stageCfg.trapKinds.length];
       traps.push({ id: "trap_" + traps.length, kind, x: picked.x, y: picked.y, roomId: rm.id, cooldown: 0 });
       occupied.add(picked.ti);
     }
@@ -973,6 +990,7 @@ function newMaze(careerScore = 0, meta = {}) {
     W,
     H,
     size: W,
+    mechStage,
     cells,
     idx,
     start,
