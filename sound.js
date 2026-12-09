@@ -57,6 +57,70 @@ const music = (() => {
     } catch {}
   }
 
+  function playFinaleSynth(type, param = 0) {
+    if (!ctx || muted) return;
+    const t = ctx.currentTime;
+    if (type === "sniperReload") {
+      // Snappy ~0.23s mechanical bolt action ("咔-哧!")
+      play("mechClick", 96, t, 0.72);
+      play("mechSlide", 84, t + 0.025, 0.55);
+      play("mechClick", 103, t + 0.095, 0.88);
+      play("mechClick", 88, t + 0.100, 0.65);
+      play("hat", 0, t + 0.095, 0.34);
+    } else if (type === "sniperAim") {
+      const note = 84 + Math.min(4, param) * 2;
+      play("chime", note, t, 0.24);
+      play("tap", note + 4, t, 0.14);
+    } else if (type === "sniperLock") {
+      play("stac", 93, t, 0.42);
+      play("stac", 98, t + 0.09, 0.44);
+      play("zap", 74, t + 0.02, 0.22);
+    } else if (type === "sniperFire") {
+      play("kick", 0, t, 0.92);
+      play("snare", 0, t, 0.78);
+      play("zap", 48, t, 0.56);
+      play("crash", 0, t + 0.01, 0.45);
+    } else if (type === "henchAlert") {
+      play("chime", 76, t, 0.36);
+      play("chime", 88, t + 0.055, 0.44);
+      play("brass", 64, t, 0.26);
+    } else if (type === "henchStun") {
+      play("tom", 52, t, 0.62);
+      play("kick", 0, t, 0.50);
+      [88, 83, 79, 74].forEach((n, i) => play("chime", n, t + 0.06 + i * 0.06, 0.28));
+    } else if (type === "genHit") {
+      const p = Math.min(8, Math.max(0, param));
+      play("tap", 74 + p * 2, t, 0.36);
+      play("pluck", 64 + p * 2, t + 0.02, 0.30);
+      play("chime", 76 + p * 2, t + 0.03, 0.32);
+    } else if (type === "genBackfire") {
+      play("zap", 44, t, 0.62);
+      play("snare", 0, t, 0.56);
+      play("hat", 0, t + 0.05, 0.34);
+      play("zap", 62, t + 0.09, 0.42);
+      play("bass", 36, t, 0.58);
+    } else if (type === "shieldUp") {
+      play("pluck", 64, t, 0.34);
+      [76, 83, 88, 95].forEach((n, i) => play("chime", n, t + i * 0.042, 0.34));
+    } else if (type === "shieldBreak") {
+      play("kick", 0, t, 0.88);
+      play("snare", 0, t + 0.01, 0.62);
+      play("zap", 76, t, 0.48);
+      play("chime", 95, t + 0.03, 0.38);
+      play("chime", 88, t + 0.08, 0.30);
+    } else if (type === "mechaAssemble") {
+      play("kick", 0, t, 0.72);
+      play("tom", 46, t + 0.08, 0.58);
+      [52, 59, 64, 71].forEach((n, i) => play("brass", n, t + 0.14 + i * 0.09, 0.26));
+      play("crash", 0, t + 0.46, 0.38);
+    } else if (type === "mechaPunch") {
+      play("kick", 0, t, 0.90);
+      play("snare", 0, t + 0.01, 0.72);
+      play("brass", 52 + (param % 3) * 3, t, 0.34);
+      play("crash", 0, t + 0.02, 0.34);
+    }
+  }
+
   function sample(name, note) {
     const key = name + "/" + note;
     if (cache.has(key)) return cache.get(key);
@@ -72,6 +136,8 @@ const music = (() => {
       name === "kick" ? 0.34 :
       name === "tom" ? 0.26 :
       name === "snare" || name === "clap" ? 0.22 :
+      name === "mechClick" ? 0.09 :
+      name === "mechSlide" ? 0.11 :
       name === "zap" ? 0.28 : 0.16;
 
     const b = ctx.createBuffer(1, Math.ceil(duration * sr), sr);
@@ -129,6 +195,12 @@ const music = (() => {
         const env = Math.min(1, t * 280) * Math.exp(-t * 14);
         const tri = 1 - 4 * Math.abs(((t * f + 0.25) % 1) - 0.5);
         v = (tri * 0.68 + Math.sin(t * f * 18.85) * 0.28 + Math.sin(t * f * 6.283) * 0.24) * env;
+      } else if (name === "mechClick") {
+        const noise = (n - prev) * 0.65 * Math.exp(-85 * t);
+        const ring = (Math.sin(t * f * 6.283) * 0.42 + Math.sin(t * f * 1.61 * 6.283) * 0.34 + Math.sin(t * f * 2.47 * 6.283) * 0.24) * Math.exp(-48 * t);
+        v = noise + ring;
+      } else if (name === "mechSlide") {
+        v = (n - prev * 0.7) * 0.52 * Math.sin(t * 2800) * Math.exp(-26 * t) + Math.sin(t * f * 6.283) * 0.30 * Math.exp(-32 * t);
       } else {
         v = (Math.sin(t * f * 6.283) + 0.4 * Math.sin(t * f * 14.1) + 0.22 * Math.sin(t * f * 25.1)) * Math.exp(-30 * t);
       }
@@ -265,6 +337,145 @@ const music = (() => {
       }
       if (s === 14) play("snare", 0, when, 0.20);
       if (s === 15) play("snare", 0, when, 0.28);
+    }
+  }
+
+  function scheduleFinaleStep(tickIdx, when, left, intensity = 0) {
+    // High-tension stealth-boss heist groove (Em -> F -> Dm -> B7#9) locked to exact 4/4 beats
+    const s = tickIdx % 16;
+    const bar = Math.floor(tickIdx / 16) % 8;
+    const bossRoots = [40, 40, 41, 41, 38, 38, 35, 35];
+    const bossChords = [
+      [64, 67, 71, 76], // Em
+      [64, 67, 71, 76],
+      [65, 69, 72, 76], // Fmaj7
+      [65, 69, 72, 76],
+      [62, 65, 69, 74], // Dm
+      [62, 65, 69, 74],
+      [59, 63, 66, 74], // B7#9
+      [59, 63, 66, 74]
+    ];
+    const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
+    const r = bossRoots[progIdx];
+    const chord = bossChords[progIdx];
+
+    if (s === 0 || s === 6 || s === 10 || (intensity >= 2 && s === 14)) {
+      play("kick", 0, when, 0.74);
+    }
+    if (s === 4 || s === 12) {
+      play("snare", 0, when, 0.42);
+      if (intensity >= 1) play("clap", 0, when + 0.004, 0.22);
+    }
+    if (s % 2 === 0 || (intensity >= 2 && s % 2 === 1)) {
+      play("hat", 0, when + (s % 2 ? 0.008 : 0), s % 4 === 0 ? 0.18 : 0.10);
+    }
+    if ([0, 2, 4, 6, 8, 10, 12, 14].includes(s)) {
+      const oct = s === 6 || s === 14 ? 12 : 0;
+      play("bass", r + oct, when, s % 4 === 0 ? 0.72 : 0.44);
+    }
+    if (s === 0 || (intensity >= 1 && s === 6) || (intensity >= 3 && s === 10)) {
+      chord.slice(0, 3).forEach((n, i) => play("brass", n, when + i * 0.006, 0.11 + intensity * 0.015));
+    }
+    if ([2, 9, 14].includes(s)) {
+      play("pluck", chord[s === 2 ? 0 : s === 9 ? 2 : 1], when, 0.17);
+    }
+    if (intensity >= 1 && [3, 5, 11, 13, 15].includes(s)) {
+      play("stac", chord[(bar + s) % chord.length] + 12, when, 0.14 + intensity * 0.015);
+    }
+    if (s === 0 && bar % 4 === 0 && intensity >= 2) {
+      play("crash", 0, when, 0.20);
+    }
+  }
+
+  function scheduleEndingStep(tickIdx, when, endT = 0) {
+    // Seamless 120 BPM 5-cut Mecha Ending BGM continuing straight from Finale's live beat grid & E-minor key!
+    const s = tickIdx % 16;
+    const bar = Math.floor(tickIdx / 16) % 8;
+    const progIdx = (bar % 4) * 2 + (s >= 8 ? 1 : 0);
+
+    if (endT < 2.0) {
+      // Cut 1 (0.0-2.0s): Continues Finale Boss groove directly into Control Room confrontation
+      scheduleFinaleStep(tickIdx, when, 60, 2);
+      return;
+    }
+
+    const r = chordRoots[progIdx];
+    const chord = chordStabs[progIdx];
+
+    if (endT < 4.4) {
+      // Cut 2 (2.0-4.4s): Magnetic Overdrive Riser! 4-on-floor Kick + Snare roll + Rising E-minor arpeggio
+      const kRamp = Math.min(1, (endT - 2.0) / 2.4);
+      if (s % 4 === 0) play("kick", 0, when, 0.72 + 0.14 * kRamp);
+      if (endT >= 3.5 ? true : s % 2 === 0) {
+        play("snare", 0, when, 0.24 + 0.30 * kRamp);
+      }
+      if (s % 2 === 1) play("hat", 0, when, 0.14);
+      if (s === 0 || s === 4 || s === 8 || s === 12) play("bass", r, when, 0.68);
+      const climb = Math.floor(kRamp * 12);
+      const arpNotes = [64, 67, 71, 76, 79, 83, 88, 91];
+      const note = Math.min(102, arpNotes[s % arpNotes.length] + climb);
+      play("pluck", note - 12, when, 0.20 + 0.06 * kRamp);
+      if (s % 2 === 0) play("chime", note, when + 0.004, 0.18 + 0.10 * kRamp);
+      if (endT >= 3.6 && s % 4 === 0) {
+        chord.forEach((n, i) => play("brass", n, when + i * 0.005, 0.14));
+      }
+      return;
+    }
+
+    if (endT < 7.6) {
+      // Cut 3 (4.4-7.6s): Heroic Scrap-Mecha Assembly Drop! Main-theme Em9->Cmaj7->Am9->B7#9 full fanfare
+      if (s === 0 && bar % 2 === 0) play("crash", 0, when, 0.28);
+      if (s === 0 || s === 6 || s === 10) play("kick", 0, when, 0.80);
+      if (s === 4 || s === 12) {
+        play("snare", 0, when, 0.44);
+        play("clap", 0, when + 0.004, 0.26);
+      }
+      play("hat", 0, when + (s % 2 ? 0.008 : 0), s % 4 === 0 ? 0.20 : 0.11);
+      if ([0, 3, 7, 10, 14].includes(s)) {
+        play("bass", r + (s === 14 ? 12 : 0), when, 0.76);
+      }
+      if (s === 0 || s === 6 || s === 11) {
+        chord.forEach((n, i) => play("brass", n, when + i * 0.006, 0.16));
+      }
+      if (s === 2 || s === 9 || s === 14) {
+        chord.slice(0, 3).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.18));
+      }
+      if ([0, 2, 6, 8, 11, 14].includes(s)) {
+        const ln = r + 24 + melD[(bar + s) % melD.length];
+        play("lead", ln, when, 0.22);
+        if (s === 0 || s === 6) play("chime", Math.min(102, ln + 12), when + 0.005, 0.14);
+      }
+      return;
+    }
+
+    if (endT < 10.8) {
+      // Cut 4 (7.6-10.8s): High-octane Anime Punch Beatdown Climax!
+      if (s === 0 && bar % 2 === 0) play("crash", 0, when, 0.26);
+      if ([0, 3, 6, 10, 14].includes(s)) play("kick", 0, when, 0.82);
+      if (s === 4 || s === 12 || (endT >= 9.8 && s >= 12)) {
+        play(s === 13 || s === 14 ? "tom" : "snare", s === 13 ? 54 : 49, when, 0.48);
+        if (s === 4 || s === 12) play("clap", 0, when + 0.004, 0.28);
+      }
+      play("hat", 0, when + (s % 2 ? 0.008 : 0), 0.15);
+      if ([0, 3, 7, 10, 14].includes(s)) play("bass", r + (s === 7 || s === 14 ? 12 : 0), when, 0.76);
+      if (s === 0 || s === 4 || s === 8 || s === 12) {
+        chord.forEach((n, i) => play("brass", n, when + i * 0.005, 0.15));
+      }
+      play("stac", Math.min(102, r + 24 + stacNotes[(bar + s) % stacNotes.length]), when, 0.16);
+      if ([0, 6, 11].includes(s)) play("lead", r + 24 + melD[(bar + s) % melD.length], when, 0.20);
+      return;
+    }
+
+    // Cut 5 (10.8-12.2s): Triumphant Outro tapering directly into exact Menu groove!
+    if (s === 0 || s === 10) play("kick", 0, when, 0.58);
+    if (s === 4 || s === 12) play("snare", 0, when, 0.25);
+    if (s % 4 === 2) play("hat", 0, when + 0.008, 0.13);
+    if (s === 0 || s === 8) play("bass", r, when, 0.56);
+    if (s === 2 || s === 9) chord.slice(0, 2).forEach((n, i) => play("pluck", n, when + i * 0.008, 0.15));
+    if ([0, 6, 11].includes(s)) {
+      const ln = r + 24 + melA[(bar + (s === 6 ? 2 : s === 11 ? 4 : 0)) % melA.length];
+      play("lead", ln, when, 0.14);
+      play("chime", Math.min(100, ln + 12), when + 0.006, 0.16);
     }
   }
 
@@ -547,6 +758,9 @@ const music = (() => {
   }
 
   return {
+    suspend() {
+      ctx?.suspend?.()?.catch(() => {});
+    },
     unlock() {
       init();
       if (on && ctx && !beatAnchors.length) {
@@ -626,9 +840,16 @@ const music = (() => {
       const isIntro = modeName === "intro";
       const isBuild = modeName === "introBuild";
       const isMenu = modeName === "menu";
-      if (isIntro || isBuild || isMenu) {
+      const isFinale = modeName === "finale";
+      const isEnding = modeName === "ending";
+      if (isIntro || isBuild || isMenu || isEnding) {
         scoreHype = 0;
         hypeEnergy = 0;
+        tempoScale = 1.0;
+        targetTempoScale = 1.0;
+      } else if (isFinale) {
+        scoreHype = Math.max(0, Math.min(3, Math.floor(score)));
+        hypeEnergy = scoreHype / 3;
         tempoScale = 1.0;
         targetTempoScale = 1.0;
       } else {
@@ -637,11 +858,13 @@ const music = (() => {
         hypeEnergy += (targetEnergy - hypeEnergy) * (1 - Math.exp(-3.2 * Math.max(0.001, dt)));
         tempoScale += (targetTempoScale - tempoScale) * (1 - Math.exp(-9 * Math.max(0.001, dt)));
       }
-      const urgency = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / Math.max(1, total));
-      const finalRush = isIntro || isBuild || isMenu ? 0 : Math.max(0, 1 - left / 15);
+      const urgency = isIntro || isBuild || isMenu || isEnding ? 0 : Math.max(0, 1 - left / Math.max(1, total));
+      const finalRush = isIntro || isBuild || isMenu || isEnding ? 0 : Math.max(0, 1 - left / 15);
       const buildRamp = 88 + 32 * (1 - Math.pow(1 - Math.min(1, buildTick / 32), 2));
-      const baseBpm = isIntro ? 88 : isBuild ? buildRamp : (customTrack?.bpm || 120);
-      const targetBpm = ((isIntro || isBuild || isMenu) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
+      const baseBpm = isIntro ? 88 : isBuild ? buildRamp : (isEnding || isFinale ? 120 : (customTrack?.bpm || 120));
+      const targetBpm = isFinale
+        ? (baseBpm + 4 * finalRush)
+        : ((isIntro || isBuild || isMenu || isEnding) ? baseBpm : baseBpm + 7 * urgency + 7 * finalRush + 6 * hypeEnergy) * tempoScale;
       if (isIntro) {
         bpm = 88;
       } else if (!isBuild) {
@@ -675,6 +898,10 @@ const music = (() => {
             }
           } else if (modeName === "menu") {
             scheduleMenuStep(tick, next);
+          } else if (modeName === "finale") {
+            scheduleFinaleStep(tick, next, left, scoreHype);
+          } else if (modeName === "ending") {
+            scheduleEndingStep(tick, next, score);
           } else {
             if (suppressMelody && activeCue?.kind === "search") {
               scheduleSearchStep(tickBeatPos, next);
@@ -755,6 +982,10 @@ const music = (() => {
         activeCue.onStep(-1, -1);
       }
       activeCue = null;
+    },
+    hitFinale(type, param = 0) {
+      init();
+      playFinaleSynth(type, param);
     },
     hit(type, param = 0, extra = 0) {
       init();

@@ -15,7 +15,7 @@ const TILE = 64;
 const canvas = document.querySelector("canvas");
 const g = canvas.getContext("2d");
 
-const { fogPattern, halftonePattern } = (() => {
+let { fogPattern, halftonePattern } = (() => {
   // 1) Dungeon Default Style Fog Mask Tile (dark subterranean comic stone + crosshatch + halftone)
   const fc = document.createElement("canvas");
   fc.width = TILE;
@@ -99,7 +99,7 @@ function dot(x, y, r, fill, stroke = "", line = 2) {
 function label(str, x, y, size = 14, color = INK, align = "center", weight = 900, strokeColor = "", strokeW = 0) {
   g.textAlign = align;
   g.textBaseline = "middle";
-  g.font = weight + " " + size + 'px "Microsoft YaHei","PingFang SC",system-ui,sans-serif';
+  g.font = weight + " " + size + "px " + (window.springLaneFont || '"Microsoft YaHei","PingFang SC",system-ui,sans-serif');
   if (strokeColor && strokeW > 0) {
     g.lineJoin = "round";
     g.lineWidth = strokeW;
@@ -273,12 +273,14 @@ function toy(k, x, y, a = 0, scale = 1, fx = null) {
   g.restore();
 }
 
-function drawConduits(maze, clock, pulse) {
+function drawConduits(maze, clock, pulse, minX, minY, maxX, maxY) {
   for (const c of maze.conduits) {
     const active = c.active();
     const pts = c.points;
     for (let i = 0; i < pts.length - 1; i++) {
       const [ax, ay] = pts[i], [bx, by] = pts[i + 1];
+      if (Math.max(ax, bx) < minX || Math.min(ax, bx) > maxX ||
+          Math.max(ay, by) < minY || Math.min(ay, by) > maxY) continue;
       const mx = Math.floor((ax + bx) * 0.5), my = Math.floor((ay + by) * 0.5);
       const tA = maze.idx(Math.floor(ax), Math.floor(ay));
       const tB = maze.idx(Math.floor(bx), Math.floor(by));
@@ -388,8 +390,16 @@ function drawGate(gate, pulse) {
   box(wx + 4, wy + 12, barW + 4, 38, gate.color, 5, INK, 2.8);
   box(wx + TILE - 8 - barW, wy + 12, barW + 4, 38, gate.color, 5, INK, 2.8);
   if (closed > 0.65) {
-    dot(wx + TILE * 0.5, wy + 31, 11, INK);
-    label(gate.channel === 0 ? "A" : "B", wx + TILE * 0.5, wy + 32, 12, gate.color);
+    if (gate.kind === "bossDoor") {
+      box(wx + 12, wy + 17, TILE - 24, 28, INK, 6, GOLD, 2);
+      label("🔒 BOSS", wx + TILE * 0.5, wy + 31.5, 9.5, GOLD);
+    } else if (gate.kind === "shortcut") {
+      box(wx + 14, wy + 19, TILE - 28, 24, INK, 6, gate.color, 1.8);
+      label("捷径", wx + TILE * 0.5, wy + 31.5, 10, gate.color);
+    } else {
+      dot(wx + TILE * 0.5, wy + 31, 11, INK);
+      label(gate.channel === 0 ? "A" : "B", wx + TILE * 0.5, wy + 32, 12, gate.color);
+    }
   }
 }
 
@@ -810,6 +820,173 @@ function drawBunnyTrap(trap, pulse, clock) {
   }
 }
 
+function drawFinaleGlassTile(tx, ty, pulse) {
+  const wx = tx * TILE, wy = ty * TILE;
+  box(wx + 2, wy + 8, TILE - 4, TILE - 16, "#1b2b48", 6, INK, 2.8);
+  box(wx + 7, wy + 14, TILE - 14, TILE - 28, "rgba(43, 228, 199, 0.28)", 4, CYAN, 1.8);
+  g.save();
+  g.strokeStyle = "rgba(255, 255, 255, 0.38)";
+  g.lineWidth = 2;
+  g.beginPath();
+  g.moveTo(wx + 12, wy + 38);
+  g.lineTo(wx + 24, wy + 18);
+  g.moveTo(wx + 26, wy + 40);
+  g.lineTo(wx + 34, wy + 25);
+  g.stroke();
+  g.restore();
+  dot(wx + 8, wy + 32, 2.5, pulse > 0.45 ? PINK : GOLD);
+  dot(wx + TILE - 8, wy + 32, 2.5, pulse > 0.45 ? PINK : GOLD);
+}
+
+function drawFinaleGenerator(gen, pulse, clock, isNear) {
+  const cx = (gen.x + 0.5) * TILE;
+  const cy = (gen.y + 0.5) * TILE;
+  const done = gen.stage >= 2;
+  const stg1 = gen.stage >= 1;
+  const bounce = done ? pulse * 1.5 : (gen.sparkTimer > 0 ? Math.sin(clock * 45) * 2.5 : pulse * 2.8);
+
+  g.save();
+  g.beginPath();
+  g.ellipse(cx, cy + 16, 22, 10, 0, 0, Math.PI * 2);
+  g.fillStyle = "rgba(18, 23, 40, 0.45)";
+  g.fill();
+  g.restore();
+
+  const bodyCol = gen.backfireTimer > 0 ? PINK : done ? CYAN : stg1 ? GOLD : "#394d78";
+  box(cx - 22, cy - 22 - bounce, 44, 38, bodyCol, 7, INK, 2.8);
+  box(cx - 17, cy - 17 - bounce, 34, 16, "#18233d", 4, INK, 2);
+
+  // Progress bar with Stage 1 notch
+  const pct = Math.max(0, Math.min(1, gen.hits / gen.stage2Hits));
+  const s1Pct = gen.stage1Hits / gen.stage2Hits;
+  box(cx - 15, cy + 2 - bounce, 30, 8, "#121728", 3);
+  if (pct > 0) box(cx - 14, cy + 3 - bounce, 28 * pct, 6, done ? CYAN : stg1 ? GOLD : ORANGE, 2);
+  g.fillStyle = CREAM;
+  g.fillRect(cx - 14 + 28 * s1Pct - 1, cy + 1 - bounce, 2, 10);
+
+  // Spinning rotor on top
+  g.save();
+  g.translate(cx, cy - 9 - bounce);
+  g.rotate(clock * (done ? 7 : stg1 ? 4.2 : 1.5 + gen.hits * 0.4));
+  box(-9, -2.5, 18, 5, done ? CREAM : gen.color, 2, INK, 1.4);
+  box(-2.5, -9, 5, 18, done ? CREAM : gen.color, 2, INK, 1.4);
+  g.restore();
+
+  if (gen.backfireTimer > 0) {
+    star(cx, cy - 28, 12, ORANGE, INK, 2);
+  } else if (done) {
+    box(cx - 14, cy - 35 - bounce, 28, 15, CYAN, 5, INK, 1.8);
+    label("✓", cx, cy - 27.5 - bounce, 10, INK);
+  }
+}
+
+function drawFinaleBoss(boss, sniper, pulse, clock) {
+  const cx = boss.x * TILE;
+  const cy = boss.y * TILE - pulse * 2.5;
+  const ang = Math.atan2(sniper.aimY - boss.y, sniper.aimX - boss.x);
+  const kick = (boss.recoil || 0) * 6;
+
+  g.save();
+  g.beginPath();
+  g.ellipse(boss.x * TILE, boss.y * TILE + 18, 20, 9, 0, 0, Math.PI * 2);
+  g.fillStyle = "rgba(18, 23, 40, 0.46)";
+  g.fill();
+  g.restore();
+
+  // Heavy purple jacket body + gold chain
+  box(cx - 16, cy - 10, 32, 24, "#7830b5", 8, INK, 2.8);
+  box(cx - 6, cy - 8, 12, 18, "#22193d", 3, INK, 1.6);
+  // Head + shades + pompadour
+  box(cx - 12, cy - 31, 24, 21, "#e8b38d", 7, INK, 2.6);
+  poly([[cx - 14, cy - 23], [cx - 11, cy - 37], [cx + 8, cy - 41], [cx + 16, cy - 29], [cx + 12, cy - 23]], "#1c223b", INK, 2.4);
+  box(cx - 9, cy - 23, 18, 6, INK, 2, PINK, 1.6);
+
+  // Sniper rifle aimed toward target
+  g.save();
+  g.translate(cx, cy - 1);
+  g.rotate(ang);
+  box(-kick + 2, -4, 34, 8, "#2a3552", 3, INK, 2.2);
+  box(-kick + 28, -3, 12, 6, GOLD, 2, INK, 1.8);
+  dot(-kick + 40, 0, sniper.phase === "lock" ? 4.5 + pulse * 2 : 3, sniper.phase === "lock" ? PINK : CYAN);
+  g.restore();
+
+  if (boss.shellTimer > 0) {
+    const k = 1 - boss.shellTimer / 0.45;
+    box(cx - 16 - k * 14, cy - 24 - Math.sin(k * Math.PI) * 18, 6, 3, GOLD, 1, INK, 1);
+  }
+}
+
+function drawFinaleHenchman(h, pulse, clock) {
+  const cx = h.x * TILE;
+  const cy = h.y * TILE - (h.hopZ || 0) * 18;
+  const stunned = h.stunBeats > 0;
+  g.save();
+  g.beginPath();
+  g.ellipse(h.x * TILE, h.y * TILE + 15, 16, 7.5, 0, 0, Math.PI * 2);
+  g.fillStyle = "rgba(18, 23, 40, 0.42)";
+  g.fill();
+  g.restore();
+
+  box(cx - 13, cy - 8, 26, 20, stunned ? "#5c6887" : h.col, 7, INK, 2.6);
+  box(cx - 11, cy - 26, 22, 18, "#e4b28e", 6, INK, 2.4);
+  poly([[cx - 13, cy - 18], [cx - 6, cy - 31], [cx + 10, cy - 30], [cx + 13, cy - 18]], "#222b45", INK, 2.2);
+  box(cx - 8, cy - 20, 16, 5.5, INK, 2, PINK, 1.4);
+
+  if (stunned) {
+    for (let k = 0; k < 3; k++) {
+      const a = clock * 5.2 + (k * Math.PI * 2) / 3;
+      star(cx + Math.cos(a) * 18, cy - 34 + Math.sin(a) * 5, 5, GOLD, INK, 1.4);
+    }
+  } else if (h.state === "chase" || h.alertTimer > 0) {
+    box(cx - 11, cy - 46 - pulse * 2, 22, 16, h.state === "chase" ? PINK : GOLD, 6, INK, 2);
+    label("!", cx, cy - 38 - pulse * 2, 11, h.state === "chase" ? CREAM : INK);
+  }
+}
+
+function drawBeatPromptBar(view, gen, beatPos, beatFrac, pulse) {
+  const isMob = view.h > 500;
+  const bw = isMob ? 236 : 244, bh = 54;
+  const bx = isMob ? view.x + 10 : view.x + view.w * 0.5 - bw * 0.5;
+  const by = isMob ? view.y + 42 : view.y + 42;
+  box(bx + 3, by + 3, bw, bh, INK, 12);
+  box(bx, by, bw, bh, "#16203b", 12, gen.color, 2.6);
+
+  label(gen.code + " 电机", bx + 10, by + 13, isMob ? 10.5 : 11, CREAM, "left");
+  label(
+    gen.hits + " / " + gen.stage2Hits,
+    bx + bw - 10,
+    by + 13,
+    isMob ? 10.5 : 11,
+    GOLD,
+    "right"
+  );
+
+  // Beat hit window bar: shows upcoming beats scrolling right-to-left into center bullseye!
+  const cx = bx + bw * 0.5;
+  const cy = by + 35;
+  box(bx + 14, cy - 10, bw - 28, 20, "#0f1528", 8, "#334770", 1.6);
+
+  const pxPerBeat = 38;
+  const centerBeat = Math.floor(beatPos);
+  for (let b = centerBeat - 2; b <= centerBeat + 3; b++) {
+    const dx = (b - beatPos) * pxPerBeat;
+    const sx = cx + dx;
+    if (sx < bx + 20 || sx > bx + bw - 20) continue;
+    const isHitBeat = ((b % gen.period) + gen.period) % gen.period === 0;
+    const dist = Math.abs(b - beatPos);
+    const inWin = isHitBeat && dist <= 0.28;
+    if (isHitBeat) {
+      box(sx - 9, cy - 7, 18, 14, inWin ? "#ffffff" : GOLD, 4, INK, 1.8);
+      label("⚡", sx, cy + 0.5, 9, INK);
+    } else {
+      dot(sx, cy, 4, "#3b4e78", "#5f78ad", 1.2);
+    }
+  }
+  // Center strike cursor
+  const curValid = ((Math.round(beatPos) % gen.period) + gen.period) % gen.period === 0 && Math.abs(beatPos - Math.round(beatPos)) <= 0.28;
+  box(cx - 2, cy - 12, 4, 24, curValid ? CYAN : PINK, 2);
+}
+
 function drawExitPlatform(maze, pulse) {
   const cx = (maze.exit.x + 0.5) * TILE;
   const cy = (maze.exit.y + 0.5) * TILE;
@@ -923,7 +1100,7 @@ function renderDungeon(state) {
   }
 
   // Floor decals
-  drawConduits(maze, flowClock, pulse);
+  drawConduits(maze, flowClock, pulse, minTx - 1, minTy - 1, maxTx + 1, maxTy + 1);
 
   for (const trap of (maze.traps || maze.stasisTraps || [])) {
     if (maze.explored[maze.idx(trap.x, trap.y)]) {
@@ -962,8 +1139,68 @@ function renderDungeon(state) {
   for (const mp of maze.mirrorPuzzles) drawMirrorPuzzle(mp, maze, pulse);
   for (const lp of maze.lightPuzzles) drawLightPuzzle(lp, maze, pulse);
 
-  if (maze.explored[maze.idx(maze.exit.x, maze.exit.y)]) {
+  if (!maze.isFinale && maze.explored[maze.idx(maze.exit.x, maze.exit.y)]) {
     drawExitPlatform(maze, pulse);
+  }
+
+  if (maze.isFinale) {
+    // Henchman floor detection aura + 2-beat hop landing indicator
+    for (const h of maze.henchmen) {
+      if (h.stunBeats > 0) continue;
+      const hx = Math.floor(h.x), hy = Math.floor(h.y);
+      const nearShow = maze.visible[maze.idx(hx, hy)] || Math.hypot(h.x - player.x, h.y - player.y) < 7.8;
+      if (!nearShow) continue;
+      g.save();
+      g.setLineDash([7, 6]);
+      g.strokeStyle = h.state === "chase" ? `rgba(255, 60, 131, ${(0.36 + pulse * 0.35).toFixed(3)})` : "rgba(255, 216, 61, 0.24)";
+      g.lineWidth = h.state === "chase" ? 2.4 : 1.6;
+      g.beginPath();
+      g.arc(h.x * TILE, h.y * TILE, (h.state === "chase" ? 30 : 24) + pulse * 4, 0, Math.PI * 2);
+      g.stroke();
+      g.restore();
+
+      if (h.nextX !== h.tx || h.nextY !== h.ty) {
+        g.save();
+        g.setLineDash([5, 4]);
+        g.strokeStyle = h.state === "chase" ? PINK : GOLD;
+        g.lineWidth = 2.2;
+        g.strokeRect(h.nextX * TILE + 12, h.nextY * TILE + 12, TILE - 24, TILE - 24);
+        g.restore();
+      }
+    }
+    // Sniper Floor Red-Lock Hazard Tile (animated warning stripes + 1-beat countdown arc!)
+    const sn = maze.sniper;
+    if (sn.phase === "lock" && sn.lockX >= 0) {
+      const lx = sn.lockX * TILE, ly = sn.lockY * TILE;
+      const cx = lx + TILE * 0.5, cy = ly + TILE * 0.5;
+      g.save();
+      g.fillStyle = `rgba(255, 44, 96, ${(0.30 + pulse * 0.30).toFixed(3)})`;
+      g.fillRect(lx + 4, ly + 4, TILE - 8, TILE - 8);
+      g.save();
+      g.beginPath();
+      g.rect(lx + 5, ly + 5, TILE - 10, TILE - 10);
+      g.clip();
+      g.strokeStyle = "rgba(255, 246, 219, 0.24)";
+      g.lineWidth = 5;
+      const off = (clock * 48) % 16;
+      for (let s = -TILE + off; s < TILE * 2; s += 16) {
+        g.beginPath();
+        g.moveTo(lx + s, ly + TILE);
+        g.lineTo(lx + s + TILE, ly);
+        g.stroke();
+      }
+      g.restore();
+      g.strokeStyle = "#ff2c60";
+      g.lineWidth = 3.5 + pulse * 1.8;
+      g.strokeRect(lx + 5, ly + 5, TILE - 10, TILE - 10);
+      // Draining 1-beat countdown ring on tile floor
+      g.beginPath();
+      g.arc(cx, cy, 21, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * Math.max(0.04, 1 - beatFrac));
+      g.strokeStyle = GOLD;
+      g.lineWidth = 3.4;
+      g.stroke();
+      g.restore();
+    }
   }
 
   // PASS 2: Y-Sorted Renderables
@@ -975,6 +1212,26 @@ function renderDungeon(state) {
       if (!maze.explored[i]) continue;
       if (maze.cells[i] === 0) {
         renderList.push({ y: (ty + 0.96) * TILE, fn: () => drawWallTile(maze, tx, ty, pulse, hLevel, hEnergy) });
+      } else if (maze.isFinale && maze.cells[i] === 3) {
+        renderList.push({ y: (ty + 0.78) * TILE, fn: () => drawFinaleGlassTile(tx, ty, pulse) });
+      }
+    }
+  }
+
+  if (maze.isFinale) {
+    for (const gen of maze.generators) {
+      if (maze.explored[maze.idx(gen.x, gen.y)]) {
+        const isNear = Boolean(state.nearGenerator && state.nearGenerator.id === gen.id);
+        renderList.push({ y: (gen.y + 0.68) * TILE, fn: () => drawFinaleGenerator(gen, pulse, clock, isNear) });
+      }
+    }
+    if (maze.explored[maze.idx(9, 9)]) {
+      renderList.push({ y: maze.boss.y * TILE + 6, fn: () => drawFinaleBoss(maze.boss, maze.sniper, pulse, clock) });
+    }
+    for (const h of maze.henchmen) {
+      const hx = Math.floor(h.x), hy = Math.floor(h.y);
+      if (maze.visible[maze.idx(hx, hy)] || Math.hypot(h.x - player.x, h.y - player.y) < 7.8) {
+        renderList.push({ y: h.y * TILE + 7, fn: () => drawFinaleHenchman(h, pulse, clock) });
       }
     }
   }
@@ -1065,8 +1322,53 @@ function renderDungeon(state) {
         scale: 1.16,
         bagCount: state.bagCount,
         hypeEnergy: hEnergy,
-        hopZ: player.hopZ || 0
+        hopZ: player.hopZ || 0,
+        mobileRendering: state.mobileRendering,
+        clock
       });
+      if (maze.isFinale && (state.finaleShields > 0 || state.finaleShieldFlash > 0)) {
+        const px = player.x * TILE;
+        const py = player.y * TILE - 4;
+        if (state.finaleShields > 0) {
+          const r = 24 + pulse * 3;
+          g.save();
+          g.fillStyle = "rgba(43, 228, 199, 0.14)";
+          g.beginPath();
+          g.arc(px, py, r, 0, Math.PI * 2);
+          g.fill();
+          g.strokeStyle = CYAN;
+          g.lineWidth = 2.6 + pulse * 1.1;
+          g.beginPath();
+          g.arc(px, py, r, 0, Math.PI * 2);
+          g.stroke();
+          // Orbiting shield charge pips (1..3) so count is readable right on the hero
+          const n = Math.min(3, state.finaleShields);
+          for (let k = 0; k < n; k++) {
+            const a = clock * 2.8 + (k * Math.PI * 2) / n;
+            const ox = px + Math.cos(a) * (r + 2);
+            const oy = py + Math.sin(a) * (r + 2);
+            poly([[ox, oy - 5.5], [ox + 5, oy], [ox, oy + 5.5], [ox - 5, oy]], k === 0 ? GOLD : CYAN, INK, 1.5);
+          }
+          g.restore();
+        }
+        if (state.finaleShieldFlash > 0) {
+          const f = state.finaleShieldFlash;
+          const wr = 20 + (1 - f) * 66;
+          g.save();
+          g.globalAlpha = Math.min(1, f * 1.3);
+          g.strokeStyle = CREAM;
+          g.lineWidth = 6 * f + 1.5;
+          g.beginPath();
+          g.arc(px, py, wr, 0, Math.PI * 2);
+          g.stroke();
+          g.strokeStyle = CYAN;
+          g.lineWidth = 3 * f + 1;
+          g.beginPath();
+          g.arc(px, py, wr * 0.82, 0, Math.PI * 2);
+          g.stroke();
+          g.restore();
+        }
+      }
     }
   });
 
@@ -1140,8 +1442,9 @@ function renderDungeon(state) {
       g.stroke();
     }
     if (inReach) {
-      box(fx - 34, fy - r - 24, 68, 21, GOLD, 6, INK, 2.2);
-      label(focus.cta + " [E]", fx, fy - r - 13.5, 11, INK);
+      const yOff = focus.kind === "generator" ? r + 14 : -r - 13.5;
+      box(fx - 34, fy + yOff - 10.5, 68, 21, GOLD, 6, INK, 2.2);
+      label(focus.cta + " [E]", fx, fy + yOff, 11, INK);
     }
     g.restore();
   }
@@ -1213,7 +1516,190 @@ function renderDungeon(state) {
     g.restore();
   }
 
+  // Sniper Tracer & Above-Fog Crosshair Reticle HUD in Finale mode
+  if (maze.isFinale) {
+    const sn = maze.sniper;
+    if (sn.fireFlash > 0 && sn.tracerFrom && sn.tracerTo) {
+      g.save();
+      g.globalAlpha = Math.min(1, sn.fireFlash * 2.2);
+      g.lineCap = "round";
+      g.beginPath();
+      g.moveTo(sn.tracerFrom[0] * TILE, sn.tracerFrom[1] * TILE);
+      g.lineTo(sn.tracerTo[0] * TILE, sn.tracerTo[1] * TILE);
+      g.strokeStyle = GOLD;
+      g.lineWidth = 7 * sn.fireFlash + 2;
+      g.stroke();
+      g.strokeStyle = "#ffffff";
+      g.lineWidth = 2.5;
+      g.stroke();
+      dot(sn.tracerTo[0] * TILE, sn.tracerTo[1] * TILE, 26 * (1.2 - sn.fireFlash * 0.5), "rgba(255, 60, 131, 0.55)", GOLD, 3);
+      g.restore();
+    }
+
+    if (sn.phase === "reload") {
+      // Subtle 2-beat reload arc around Boss so player sees upcoming aim cycle cleanly
+      const relProg = Math.min(1, ((sn.beatInCycle || 0) + beatFrac) / 2);
+      const bx = maze.boss.x * TILE, by = maze.boss.y * TILE;
+      g.save();
+      g.globalAlpha = 0.72;
+      g.beginPath();
+      g.arc(bx, by, 32, -Math.PI / 2, -Math.PI / 2 + Math.PI * 2 * relProg);
+      g.strokeStyle = CYAN;
+      g.lineWidth = 3;
+      g.stroke();
+      g.restore();
+    } else if (sn.phase === "aim") {
+      const tx = sn.aimX * TILE;
+      const ty = sn.aimY * TILE;
+      const aimStep = Math.max(0, Math.min(3, (sn.beatInCycle || 2) - 2));
+      const stepped = aimStep + Math.pow(beatFrac, 4.2);
+
+      // 1) Dashed laser sightline from Boss Sniper Tower -> Crosshair
+      g.save();
+      g.setLineDash([9, 7]);
+      g.globalAlpha = 0.24 + pulse * 0.28;
+      g.strokeStyle = aimStep >= 2 ? ORANGE : CYAN;
+      g.lineWidth = 1.8 + pulse;
+      g.beginPath();
+      g.moveTo(maze.boss.x * TILE, maze.boss.y * TILE);
+      g.lineTo(tx, ty);
+      g.stroke();
+      g.restore();
+
+      // 2) Beat-stepped contracting & rotating reticle
+      const aimColors = [CYAN, GOLD, "#ff9f38", ORANGE];
+      const col = aimColors[aimStep];
+      const rad = (48 - stepped * 7.6) + pulse * 7.5;
+      const rot = stepped * (Math.PI / 8);
+
+      // Expanding beat shockwave ring on each beat
+      if (pulse > 0.12) {
+        g.save();
+        g.globalAlpha = pulse * 0.62;
+        g.strokeStyle = GOLD;
+        g.lineWidth = 2.6;
+        g.beginPath();
+        g.arc(tx, ty, rad + (1 - pulse) * 18, 0, Math.PI * 2);
+        g.stroke();
+        g.restore();
+      }
+
+      g.save();
+      g.translate(tx, ty);
+      g.rotate(rot);
+
+      // Outer ink outline + vibrant inner circle
+      g.strokeStyle = INK;
+      g.lineWidth = 4.6;
+      g.beginPath();
+      g.arc(0, 0, rad, 0, Math.PI * 2);
+      g.stroke();
+      g.strokeStyle = col;
+      g.lineWidth = 2.6;
+      g.stroke();
+
+      // 4 Comic corner L-brackets that snap inward on every beat
+      const br = rad + 6 + (1 - Math.pow(beatFrac, 3)) * 5;
+      const arm = 8;
+      g.strokeStyle = CREAM;
+      g.lineWidth = 2.4;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        g.beginPath();
+        g.moveTo(sx * br, sy * (br - arm));
+        g.lineTo(sx * br, sy * br);
+        g.lineTo(sx * (br - arm), sy * br);
+        g.stroke();
+      }
+
+      // Crosshair spokes
+      g.strokeStyle = col;
+      g.lineWidth = 2.4;
+      for (let k = 0; k < 4; k++) {
+        const a = (k * Math.PI) / 2;
+        g.beginPath();
+        g.moveTo(Math.cos(a) * (rad * 0.42), Math.sin(a) * (rad * 0.42));
+        g.lineTo(Math.cos(a) * (rad + 7), Math.sin(a) * (rad + 7));
+        g.stroke();
+      }
+      dot(0, 0, 3 + pulse, col, INK, 1.4);
+      g.restore();
+
+      // 3) 4-beat countdown pip badge cleanly above reticle
+      const tagY = ty - Math.max(30, rad) - 20;
+      box(tx - 38, tagY - 10, 76, 20, INK, 6, col, 1.8);
+      for (let p = 0; p < 4; p++) {
+        const lit = p <= aimStep;
+        dot(tx - 21 + p * 14, tagY, lit ? (p === aimStep ? 4.8 + pulse * 1.3 : 3.8) : 3, lit ? col : "#36486e", INK, 1.2);
+      }
+    } else if (sn.phase === "lock" && sn.lockX >= 0) {
+      const tx = (sn.lockX + 0.5) * TILE;
+      const ty = (sn.lockY + 0.5) * TILE;
+
+      // 1) Solid red laser sightline from Boss Sniper Tower -> locked tile center
+      g.save();
+      g.globalAlpha = 0.55 + pulse * 0.35;
+      g.strokeStyle = "#ff2a62";
+      g.lineWidth = 3 + pulse * 1.4;
+      g.beginPath();
+      g.moveTo(maze.boss.x * TILE, maze.boss.y * TILE);
+      g.lineTo(tx, ty);
+      g.stroke();
+      g.restore();
+
+      // 2) 4 tight outer corner brackets hugging the outside of the locked tile
+      const br = TILE * 0.5 + 3 + pulse * 3;
+      const arm = 11;
+      g.save();
+      g.translate(tx, ty);
+      g.strokeStyle = GOLD;
+      g.lineWidth = 3.2;
+      for (const [sx, sy] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) {
+        g.beginPath();
+        g.moveTo(sx * br, sy * (br - arm));
+        g.lineTo(sx * br, sy * br);
+        g.lineTo(sx * (br - arm), sy * br);
+        g.stroke();
+      }
+      g.restore();
+
+      // 3) Compact dodge badge above the locked tile
+      const tagY = ty - TILE * 0.5 - 16;
+      box(tx - 24, tagY - 9, 48, 18, "#ff2a62", 6, GOLD, 1.8);
+      label("躲!", tx, tagY, 10.5, CREAM);
+    }
+  }
+
+  // Spotlight highlight ring during Finale Opening Briefing
+  if (maze.isFinale && state.briefFocus) {
+    const bf = state.briefFocus;
+    const fx = bf.x * TILE, fy = bf.y * TILE;
+    const rr = 34 + pulse * 7;
+    g.save();
+    g.strokeStyle = bf.color || GOLD;
+    g.lineWidth = 4;
+    g.beginPath();
+    g.arc(fx, fy, rr, 0, Math.PI * 2);
+    g.stroke();
+    g.setLineDash([7, 5]);
+    g.strokeStyle = CREAM;
+    g.lineWidth = 2.2;
+    g.beginPath();
+    g.arc(fx, fy, rr + 8, clock * 1.4, clock * 1.4 + Math.PI * 2);
+    g.stroke();
+    g.setLineDash([]);
+    if (bf.text) {
+      box(fx - 48, fy + rr + 6, 96, 21, bf.color || GOLD, 6, INK, 2.2);
+      label(bf.text, fx, fy + rr + 16.5, 10.5, INK);
+    }
+    g.restore();
+  }
+
   g.restore();
+
+  const barGen = maze.isFinale ? (state.nearGenerator || state.briefGen) : null;
+  if (barGen && barGen.stage < 2) {
+    drawBeatPromptBar(view, barGen, state.beatPos ?? beatIdx + beatFrac, beatFrac, pulse);
+  }
 
   if (stasis > 0.02) {
     g.save();

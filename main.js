@@ -7,11 +7,24 @@ const VIEW_PC = { x: 10, y: 68, w: 400, h: 452 };
 const VIEW_MOBILE = { x: 6, y: 66, w: 408, h: 668 };
 const RUN_TIME = 60; // 1-minute strategic heist
 
-let mode = "intro"; // "intro" | "home" | "run" | "end"
-let panel = "";    // "" | "bag" | "map" | "help"
+let mode = "intro"; // "intro" | "home" | "run" | "end" | "finale" | "ending" | "finaleEnd"
+let panel = "";    // "" | "bag" | "help" | "shop" | "codex"
+let liveOverlay = ""; // "" | "map" | "help"
+let runResult = { itemCount: 0, score: 0 };
 let maze, pack, player, cam, shake;
 let dungeonReady = false;
 let homeExitAnim = 0;
+let finaleUnlocked = false;
+let finaleBestTime = 0;
+let finaleStartTime = 0;
+let finaleStartBeat = 0;
+let finaleElapsed = 0;
+let finaleWon = false;
+let finaleFailReason = "";
+let finaleIsNewBest = false;
+let finaleBrief = null;
+let finaleShields = 0;
+let finaleShieldFlash = 0;
 let deadline = 0, left = RUN_TIME, best = 0, careerScore = 0, won = false;
 let last = 0, zoom = 1, ox = 0, oy = 0, scaleDpr = 1;
 let muted = false;
@@ -25,6 +38,7 @@ let rhythmGame = null;
 let activeContainer = null;
 let puzzlesSolved = 0;
 const isDesktopDefault = typeof window !== "undefined" && window.matchMedia && window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+const useMobileRendering = !isDesktopDefault || Boolean(window.springLanePlatform);
 let inputMode = isDesktopDefault ? "pc" : "touch";
 
 const keys = new Set();
@@ -46,7 +60,7 @@ const joy = {
   moved: false
 };
 const isMobileHud = () => inputMode === "touch";
-const getView = () => (isMobileHud() && (mode === "run" || mode === "home" || mode === "intro") ? VIEW_MOBILE : VIEW_PC);
+const getView = () => (isMobileHud() && (mode === "run" || mode === "finale" || mode === "home" || mode === "intro") ? VIEW_MOBILE : VIEW_PC);
 function getHomeCamOffsetY() {
   const view = getView();
   return (view.y + view.h * 0.5 - 188) / TILE;
@@ -69,33 +83,45 @@ function migratePackId(id) {
   return PACK_SHAPES.some((s) => s.id === mapped) ? mapped : "slim";
 }
 
-const now = () => performance.now() / 1000;
+const hostedDungeon = window.springLanePlatform;
+let pendingFeedLoot = null;
+let pausedAt = null, pausedSeconds = 0;
+const now = () => (pausedAt ?? performance.now() / 1000) - pausedSeconds;
+const getMetaStorage = () => hostedDungeon?.storage ?? window.localStorage;
 let bankPoints = 0;
 let runsPlayed = 0;
 let ownedPacks = ["slim"];
 let equippedPack = "slim";
 let codex = {};
-try { best = Number(localStorage.getItem("springLaneBest")) || 0; } catch {}
-try { careerScore = Number(localStorage.getItem("springLaneCareerScore")) || 0; } catch {}
-try {
-  const bp = localStorage.getItem("springLaneBankPoints");
-  bankPoints = bp !== null ? Math.max(0, Number(bp) || 0) : careerScore;
-  runsPlayed = Math.max(0, Number(localStorage.getItem("springLaneRunsPlayed")) || 0);
-  const op = JSON.parse(localStorage.getItem("springLaneOwnedPacks") || "null");
-  if (Array.isArray(op) && op.length) ownedPacks = Array.from(new Set(["slim", ...op.map(migratePackId)]));
-  const eq = migratePackId(localStorage.getItem("springLaneEquippedPack"));
-  if (eq && ownedPacks.includes(eq)) equippedPack = eq;
-  const cx = JSON.parse(localStorage.getItem("springLaneCodex") || "null");
-  if (cx && typeof cx === "object") codex = cx;
-} catch {}
+function loadMeta() {
+  try { best = Number(getMetaStorage().getItem("springLaneBest")) || 0; } catch {}
+  try { careerScore = Number(getMetaStorage().getItem("springLaneCareerScore")) || 0; } catch {}
+  try {
+    const bp = getMetaStorage().getItem("springLaneBankPoints");
+    bankPoints = bp !== null ? Math.max(0, Number(bp) || 0) : careerScore;
+    runsPlayed = Math.max(0, Number(getMetaStorage().getItem("springLaneRunsPlayed")) || 0);
+    const op = JSON.parse(getMetaStorage().getItem("springLaneOwnedPacks") || "null");
+    if (Array.isArray(op) && op.length) ownedPacks = Array.from(new Set(["slim", ...op.map(migratePackId)]));
+    const eq = migratePackId(getMetaStorage().getItem("springLaneEquippedPack"));
+    if (eq && ownedPacks.includes(eq)) equippedPack = eq;
+    const cx = JSON.parse(getMetaStorage().getItem("springLaneCodex") || "null");
+    if (cx && typeof cx === "object") codex = cx;
+    finaleUnlocked = getMetaStorage().getItem("springLaneFinaleUnlocked") === "1";
+    finaleBestTime = Math.max(0, Number(getMetaStorage().getItem("springLaneFinaleBestTime")) || 0);
+  } catch {}
+}
+
+loadMeta();
 
 function saveMeta() {
   try {
-    localStorage.setItem("springLaneBankPoints", String(bankPoints));
-    localStorage.setItem("springLaneRunsPlayed", String(runsPlayed));
-    localStorage.setItem("springLaneOwnedPacks", JSON.stringify(ownedPacks));
-    localStorage.setItem("springLaneEquippedPack", equippedPack);
-    localStorage.setItem("springLaneCodex", JSON.stringify(codex));
+    getMetaStorage().setItem("springLaneBankPoints", String(bankPoints));
+    getMetaStorage().setItem("springLaneRunsPlayed", String(runsPlayed));
+    getMetaStorage().setItem("springLaneOwnedPacks", JSON.stringify(ownedPacks));
+    getMetaStorage().setItem("springLaneEquippedPack", equippedPack);
+    getMetaStorage().setItem("springLaneCodex", JSON.stringify(codex));
+    getMetaStorage().setItem("springLaneFinaleUnlocked", finaleUnlocked ? "1" : "0");
+    getMetaStorage().setItem("springLaneFinaleBestTime", String(finaleBestTime));
   } catch {}
 }
 
@@ -215,8 +241,10 @@ function begin() {
   dungeonReady = false;
   mode = "run";
   panel = "";
+  liveOverlay = "";
   left = RUN_TIME;
   deadline = now() + RUN_TIME;
+  if (pendingFeedLoot !== null && collectToPack(pendingFeedLoot)) pendingFeedLoot = null;
   music.start("run");
   lastProcessedBeat = music.beatIndex();
   say("1 分钟搜宝计时开始！沿着地面箭头寻找撤离电梯");
@@ -242,9 +270,122 @@ function skipIntro() {
   music.setMode("menu");
 }
 
+function beginFinale() {
+  music.clearCue();
+  maze = createFinaleMaze();
+  if (!pack) pack = new ToyPack(equippedPack);
+  player = {
+    x: maze.start.x,
+    y: maze.start.y,
+    yaw: Math.PI,
+    walkPhase: 0,
+    speed: 0,
+    swing: 0,
+    hurt: 0,
+    invuln: 0,
+    kx: 0,
+    ky: 0,
+    boostTimer: 0,
+    hop: null,
+    hopZ: 0
+  };
+  cam = { x: maze.boss.x, y: maze.boss.y };
+  shake = { x: 0, y: 0, mag: 0 };
+  popups = [];
+  particles = [];
+  packEffects = [];
+  rhythmGame = null;
+  activeContainer = null;
+  puzzlesSolved = 0;
+  nearestTarget = null;
+  hoverTarget = null;
+  stasisTimer = 0;
+  bunnyTimer = 0;
+  bunnyQueuedDir = null;
+  homeExitAnim = 0;
+  dungeonReady = false;
+  resetJoy();
+
+  mode = "finale";
+  panel = "";
+  liveOverlay = "";
+  left = RUN_TIME;
+  finaleStartTime = now();
+  deadline = finaleStartTime + RUN_TIME;
+  finaleBrief = { t: 0, dur: 10.8, firedReload: false, firedAim: false, firedGen: false, firedAlert: false };
+  finaleShields = 0;
+  finaleShieldFlash = 0;
+  music.start("finale");
+  finaleStartBeat = music.beatIndex();
+  lastProcessedBeat = finaleStartBeat;
+}
+
+function endFinaleBrief(snapCam = false) {
+  if (!finaleBrief) return;
+  finaleBrief = null;
+  finaleShields = 0;
+  finaleShieldFlash = 0;
+  resetJoy();
+  left = RUN_TIME;
+  finaleStartTime = now();
+  deadline = finaleStartTime + RUN_TIME;
+  finaleStartBeat = music.beatIndex();
+  lastProcessedBeat = finaleStartBeat;
+  if (maze) {
+    maze.sniper.phase = "reload";
+    maze.sniper.beatInCycle = 0;
+    maze.sniper.aimX = player.x;
+    maze.sniper.aimY = player.y;
+    if (snapCam) {
+      cam.x = player.x;
+      cam.y = player.y;
+    }
+  }
+  spawnPopup(player.x, player.y - 0.5, "GO!!", GOLD, INK, true, 16);
+}
+
+function finishFinale(ok, reason = "") {
+  if (mode !== "finale") return;
+  finaleWon = ok;
+  finaleFailReason = reason;
+  finaleElapsed = Math.max(0.1, Math.min(RUN_TIME, now() - finaleStartTime));
+  resetJoy();
+  music.clearCue();
+  panel = "";
+  if (ok) {
+    finaleIsNewBest = finaleBestTime <= 0 || finaleElapsed < finaleBestTime;
+    if (finaleIsNewBest) {
+      finaleBestTime = Number(finaleElapsed.toFixed(2));
+      saveMeta();
+    }
+    const collected = Object.keys(codex)
+      .filter((k) => codex[k]?.count > 0)
+      .map((k) => Number(k));
+    mode = "ending";
+    ending.start(collected);
+    music.start("ending");
+  } else {
+    finaleIsNewBest = false;
+    mode = "finaleEnd";
+    music.setMode("menu");
+    music.hit("lose");
+  }
+}
+
+function skipEnding() {
+  if (mode !== "ending") return;
+  ending.skip({
+    onFinish: () => {
+      mode = "finaleEnd";
+      music.setMode("menu");
+    }
+  });
+}
+
 function finish(ok) {
   if (mode !== "run") return;
   won = ok;
+  runResult = { itemCount: pack.items.length, score: ok ? pack.score : 0 };
   mode = "end";
   panel = "";
   rhythmGame = null;
@@ -256,13 +397,13 @@ function finish(ok) {
   music.hit(ok ? "win" : "lose");
   runsPlayed++;
   if (ok) {
-    careerScore += pack.score;
-    bankPoints += pack.score;
+    careerScore += runResult.score;
+    bankPoints += runResult.score;
     for (const b of pack.items) recordCodex(b.kind, pack.itemValue(b), false);
-    try { localStorage.setItem("springLaneCareerScore", String(careerScore)); } catch {}
-    if (pack.score > best) {
-      best = pack.score;
-      try { localStorage.setItem("springLaneBest", String(best)); } catch {}
+    try { getMetaStorage().setItem("springLaneCareerScore", String(careerScore)); } catch {}
+    if (runResult.score > best) {
+      best = runResult.score;
+      try { getMetaStorage().setItem("springLaneBest", String(best)); } catch {}
     }
   }
   saveMeta();
@@ -487,6 +628,11 @@ function takeAllRevealed(ctr) {
   if (!anyLeft) closeLootPanel();
 }
 
+function toggleLiveOverlay(v) {
+  if (panel || (mode === "finale" && finaleBrief)) return;
+  liveOverlay = liveOverlay === v ? "" : v;
+}
+
 function togglePanel(v) {
   if (rhythmGame) return;
   if (panel === "loot") {
@@ -516,6 +662,23 @@ function grantPuzzleReward(tx, ty, itemKind, bonusSec, popText, color) {
 
 function getInteractables() {
   const list = [];
+
+  if (maze.isFinale && maze.generators) {
+    for (const gen of maze.generators) {
+      if (gen.stage >= 2) continue;
+      list.push({
+        kind: "generator",
+        obj: gen,
+        wx: gen.x + 0.5,
+        wy: gen.y + 0.5,
+        reach: 1.45,
+        cta: "修机",
+        title: gen.code + " 电机",
+        hint: ""
+      });
+    }
+    return list;
+  }
 
   for (const ctr of maze.containers) {
     if (!maze.explored[maze.idx(ctr.x, ctr.y)]) continue;
@@ -698,8 +861,67 @@ function hitRhythmRing() {
   }
 }
 
+function hitFinaleGenerator(gen) {
+  if (!gen || gen.stage >= 2) return;
+  const bp = music.beatPos();
+  const nb = Math.round(bp);
+  const err = Math.abs(bp - nb);
+  const validBeat = ((nb % gen.period) + gen.period) % gen.period === 0;
+  if (validBeat && err <= 0.28 && nb !== gen.lastHitBeat) {
+    gen.hits++;
+    gen.lastHitBeat = nb;
+    gen.sparkTimer = 0.35;
+    music.hitFinale("genHit", gen.hits);
+    spawnBurst(gen.x + 0.5, gen.y + 0.5, gen.color, 10, true);
+    if (gen.stage === 0 && gen.hits >= gen.stage1Hits) {
+      gen.stage = 1;
+      finaleShields++;
+      finaleShieldFlash = 0.72;
+      music.hitFinale("shieldUp");
+      addShake(4);
+      spawnBurst(player.x, player.y, CYAN, 14, true);
+      spawnPopup(player.x, player.y - 0.5, "🛡 防护 +1!", CYAN, INK, true, 14);
+    } else if (gen.hits >= gen.stage2Hits) {
+      gen.stage = 2;
+      puzzlesSolved = maze.solvedPuzzles();
+      music.hit("vault");
+      addShake(6);
+      spawnBurst(gen.x + 0.5, gen.y + 0.5, GOLD, 18, true);
+      if (puzzlesSolved >= 3) {
+        const door = maze.gates.find((gt) => gt.id === "bossDoor");
+        if (door) door.open = true;
+        music.hit("door");
+        spawnPopup(gen.x + 0.5, gen.y - 0.1, "🔥 大门已开!", GOLD, INK, true, 15);
+      } else {
+        spawnPopup(gen.x + 0.5, gen.y, "✓ 已解锁 " + puzzlesSolved + "/3", GOLD, INK, true, 13);
+      }
+    }
+  } else {
+    gen.backfireTimer = 0.55;
+    addShake(5);
+    music.hitFinale("genBackfire");
+    spawnBurst(gen.x + 0.5, gen.y + 0.5, PINK, 14, true);
+    spawnPopup(gen.x + 0.5, gen.y, "💥 炸机!", PINK, CREAM, true, 13);
+    // Alert nearest non-stunned henchman to investigate this generator!
+    let bestH = null, bestD = Infinity;
+    for (const h of maze.henchmen) {
+      if (h.stunBeats > 0) continue;
+      const d = Math.hypot(h.x - (gen.x + 0.5), h.y - (gen.y + 0.5));
+      if (d < bestD) { bestD = d; bestH = h; }
+    }
+    if (bestH) {
+      bestH.state = "investigate";
+      bestH.targetX = gen.x;
+      bestH.targetY = gen.y;
+      bestH.loseBeats = 12;
+      bestH.alertTimer = 1.4;
+      music.hitFinale("henchAlert");
+    }
+  }
+}
+
 function interact(explicitTarget = null) {
-  if (mode !== "run" || panel) return;
+  if ((mode !== "run" && mode !== "finale") || panel) return;
   if (rhythmGame) {
     hitRhythmRing();
     return;
@@ -715,7 +937,9 @@ function interact(explicitTarget = null) {
 
   player.yaw = Math.atan2(target.wx - player.x, target.wy - player.y);
 
-  if (target.kind === "container") {
+  if (target.kind === "generator") {
+    hitFinaleGenerator(target.obj);
+  } else if (target.kind === "container") {
     openContainer(target.obj);
   } else if (target.kind === "item") {
     const it = target.obj;
@@ -951,13 +1175,16 @@ function drawHeader(pulse, hype = { level: 0, energy: 0 }) {
   g.fillStyle = CREAM;
   g.fillText(" Dungeon", hiW + 1, 1);
   g.restore();
-  label("谜题  " + puzzlesSolved + " / " + maze.totalPuzzles(), 16, 46, 12, GOLD, "left");
+  label(mode === "finale" ? "⚡ " + puzzlesSolved + "/3   🛡 " + finaleShields : "谜题  " + puzzlesSolved + " / " + maze.totalPuzzles(), 16, 46, 12, GOLD, "left");
   const secs = Math.max(0, Math.ceil(mode === "home" || mode === "intro" ? RUN_TIME : left));
-  const hypeColor = mode === "run" && stasisTimer > 0
-    ? "#94a8ff"
-    : hype.level >= 3 ? (pulse > 0.45 ? GOLD : PINK) : hype.level === 2 ? GOLD : hype.level === 1 ? "#58f5dc" : CYAN;
-  const clockColor = mode === "run" && secs <= 15 ? ORANGE : hypeColor;
-  box(138, 8, 134, 47, INK, 10, clockColor, hype.level >= 2 ? 2.4 : 2);
+  const snPhase = mode === "finale" && maze?.sniper ? maze.sniper.phase : "";
+  const hypeColor = mode === "finale"
+    ? (snPhase === "lock" ? PINK : snPhase === "aim" ? GOLD : CYAN)
+    : mode === "run" && stasisTimer > 0
+      ? "#94a8ff"
+      : hype.level >= 3 ? (pulse > 0.45 ? GOLD : PINK) : hype.level === 2 ? GOLD : hype.level === 1 ? "#58f5dc" : CYAN;
+  const clockColor = (mode === "run" || mode === "finale") && secs <= 15 ? ORANGE : hypeColor;
+  box(138, 8, 134, 47, INK, 10, clockColor, (hype.level >= 2 || snPhase === "lock") ? 2.4 : 2);
   dot(152, 31, 2.8 + pulse * (2 + hype.energy * 1.2), clockColor);
   label(Math.floor(secs / 60) + ":" + String(secs % 60).padStart(2, "0"), 209, 30, 27, CREAM);
   if (mode === "run") {
@@ -967,6 +1194,9 @@ function drawHeader(pulse, hype = { level: 0, energy: 0 }) {
       dot(195 + i * 10, 50, lit ? 2.2 + pulse * 0.8 : 1.8, lit ? pipColors[i] : "#2b3b5e");
     }
     button(294, 8, 50, 44, "?", CREAM, () => togglePanel("help"), 18);
+    button(353, 8, 52, 44, muted ? "静音" : "有声", muted ? "#92a4bc" : CYAN, () => { muted = music.toggle(); }, 13);
+  } else if (mode === "finale") {
+    button(294, 8, 50, 44, "?", CREAM, () => toggleLiveOverlay("help"), 18);
     button(353, 8, 52, 44, muted ? "静音" : "有声", muted ? "#92a4bc" : CYAN, () => { muted = music.toggle(); }, 13);
   } else if (mode === "home") {
     button(312, 10, 94, 42, "🎬 片头", GOLD, startIntro, 13);
@@ -985,20 +1215,38 @@ function drawExplorationMap(x, y, size) {
       g.fillRect(x + x0, y + y0, Math.round((tx + 1) * unit) - x0, Math.round((ty + 1) * unit) - y0);
     }
   }
-  for (const ctr of maze.containers) {
-    if (ctr.slots.some((s) => s.state !== "taken") && maze.explored[maze.idx(ctr.x, ctr.y)]) {
-      dot(x + (ctr.x + 0.5) * unit, y + (ctr.y + 0.5) * unit, Math.max(1.8, unit * 0.28), GOLD, INK, 0.8);
+  if (maze.isFinale && maze.generators) {
+    for (const gen of maze.generators) {
+      if (maze.explored[maze.idx(gen.x, gen.y)]) {
+        dot(x + (gen.x + 0.5) * unit, y + (gen.y + 0.5) * unit, Math.max(2.3, unit * 0.34), gen.stage >= 2 ? CYAN : gen.color, INK, 1);
+      }
     }
-  }
-  for (const it of maze.items) {
-    if (!it.taken && maze.explored[maze.idx(it.x, it.y)]) {
-      dot(x + (it.x + 0.5) * unit, y + (it.y + 0.5) * unit, Math.max(1.6, unit * 0.24), GOLD, INK, 0.8);
+    for (const h of maze.henchmen) {
+      if (maze.visible[maze.idx(h.tx, h.ty)]) {
+        dot(x + h.x * unit, y + h.y * unit, Math.max(2.2, unit * 0.32), h.stunBeats > 0 ? GOLD : PINK, INK, 1);
+      }
     }
-  }
-  if (maze.explored[maze.idx(maze.exit.x, maze.exit.y)]) {
-    const ex = x + (maze.exit.x + 0.5) * unit, ey = y + (maze.exit.y + 0.5) * unit;
-    const r = Math.max(3.1, unit * 0.6);
-    poly([[ex, ey - r], [ex + r, ey], [ex, ey + r], [ex - r, ey]], CYAN, INK, 1);
+    if (maze.explored[maze.idx(9, 9)]) {
+      const ex = x + 9.5 * unit, ey = y + 9.5 * unit;
+      const r = Math.max(3.2, unit * 0.56);
+      poly([[ex, ey - r], [ex + r, ey], [ex, ey + r], [ex - r, ey]], puzzlesSolved >= 3 ? GOLD : ORANGE, INK, 1);
+    }
+  } else {
+    for (const ctr of maze.containers) {
+      if (ctr.slots.some((s) => s.state !== "taken") && maze.explored[maze.idx(ctr.x, ctr.y)]) {
+        dot(x + (ctr.x + 0.5) * unit, y + (ctr.y + 0.5) * unit, Math.max(1.8, unit * 0.28), GOLD, INK, 0.8);
+      }
+    }
+    for (const it of maze.items) {
+      if (!it.taken && maze.explored[maze.idx(it.x, it.y)]) {
+        dot(x + (it.x + 0.5) * unit, y + (it.y + 0.5) * unit, Math.max(1.6, unit * 0.24), GOLD, INK, 0.8);
+      }
+    }
+    if (maze.explored[maze.idx(maze.exit.x, maze.exit.y)]) {
+      const ex = x + (maze.exit.x + 0.5) * unit, ey = y + (maze.exit.y + 0.5) * unit;
+      const r = Math.max(3.1, unit * 0.6);
+      poly([[ex, ey - r], [ex + r, ey], [ex, ey + r], [ex - r, ey]], CYAN, INK, 1);
+    }
   }
   g.save();
   g.translate(x + player.x * unit, y + player.y * unit);
@@ -1095,7 +1343,7 @@ function drawViewportHud(pulse = 0) {
     const my = view.y + view.h - (mobile ? 46 : 42);
     box(mx, my, mw, 34, INK, 8, GOLD, 2.2);
     label(activeMsg, mx + mw * 0.5, my + 17, mobile ? 11 : 12, CREAM);
-  } else if (nearestTarget && !rhythmGame) {
+  } else if (nearestTarget && !rhythmGame && nearestTarget.kind !== "generator") {
     const tw = mobile ? 296 : view.w - 28;
     const tx = mobile ? view.x + 8 : view.x + 14;
     const ty = view.y + view.h - (mobile ? 54 : 50);
@@ -1107,26 +1355,35 @@ function drawViewportHud(pulse = 0) {
 
 function drawMobileControls(pulse, hype = { level: 0, energy: 0 }) {
   // Top-right semi-transparent floating minimap
-  const mx = 309, my = 94, msize = 92;
+  const msize = !panel && liveOverlay === "map" ? 166 : 92;
+  const mx = 401 - msize, my = 94;
   box(mx - 7, my - 22, msize + 14, msize + 28, "rgba(18, 25, 44, 0.78)", 10, INK, 2.2);
-  label("探路图", mx - 1, my - 11, 11, CREAM, "left");
+  label(msize > 92 ? "收起地图" : "探路图", mx - 1, my - 11, 11, CREAM, "left");
   label(exploredRatio() + "%", mx + msize + 1, my - 11, 10.5, CYAN, "right");
   drawExplorationMap(mx, my, msize);
-  buttons.push({ x: mx - 7, y: my - 22, w: msize + 14, h: msize + 28, fn: () => togglePanel("map") });
+  buttons.push({ x: mx - 7, y: my - 22, w: msize + 14, h: msize > 92 ? 22 : msize + 28, fn: () => toggleLiveOverlay("map") });
 
-  // Right-side translucent floating Backpack button
+  // Right-side translucent floating Backpack (run) OR Finale Generator Status (finale)
   const bx = 318, by = 502, bw = 90, bh = 78;
   box(bx + 2, by + 3, bw, bh, "rgba(18, 23, 40, 0.42)", 20);
-  box(bx, by, bw, bh, "rgba(255, 216, 61, 0.78)", 20, "rgba(18, 23, 40, 0.88)", 2.6);
-  if (hype.level >= 2 && pulse > 0.08) {
-    g.save();
-    g.globalAlpha = 0.4 + pulse * 0.5;
-    box(bx - 2, by - 2, bw + 4, bh + 4, "transparent", 22, hype.level >= 3 ? PINK : GOLD, 2.6 + pulse * 1.4);
-    g.restore();
+  if (mode === "finale") {
+    const sn = maze.sniper;
+    const lockCol = sn.phase === "lock" ? "rgba(255, 60, 131, 0.88)" : "rgba(28, 38, 66, 0.82)";
+    box(bx, by, bw, bh, lockCol, 20, sn.phase === "lock" ? GOLD : CYAN, 2.6);
+    label("⚡ " + puzzlesSolved + "/3", bx + bw * 0.5, by + 29, 17, sn.phase === "lock" ? CREAM : GOLD, "center", 950);
+    label(sn.phase === "lock" ? "快躲!" : sn.phase === "aim" ? "瞄准" : "上弹", bx + bw * 0.5, by + 56, 10.5, CREAM, "center", 850);
+  } else {
+    box(bx, by, bw, bh, "rgba(255, 216, 61, 0.78)", 20, "rgba(18, 23, 40, 0.88)", 2.6);
+    if (hype.level >= 2 && pulse > 0.08) {
+      g.save();
+      g.globalAlpha = 0.4 + pulse * 0.5;
+      box(bx - 2, by - 2, bw + 4, bh + 4, "transparent", 22, hype.level >= 3 ? PINK : GOLD, 2.6 + pulse * 1.4);
+      g.restore();
+    }
+    label("🎒 背包", bx + bw * 0.5, by + 29, 16, INK, "center", 950);
+    label(pack.items.length + "件·" + pack.score + "分", bx + bw * 0.5, by + 56, 10.5, "#253454", "center", 850);
+    buttons.push({ x: bx, y: by, w: bw, h: bh, fn: () => togglePanel("bag") });
   }
-  label("🎒 背包", bx + bw * 0.5, by + 29, 16, INK, "center", 950);
-  label(pack.items.length + "件·" + pack.score + "分", bx + bw * 0.5, by + 56, 10.5, "#253454", "center", 850);
-  buttons.push({ x: bx, y: by, w: bw, h: bh, fn: () => togglePanel("bag") });
 
   // Right-side large translucent circular Interact button
   const hasAct = Boolean(rhythmGame || nearestTarget);
@@ -1185,20 +1442,29 @@ function drawControls(pulse, hype = { level: 0, energy: 0 }) {
   label(exploredRatio() + "%", x + size, y - 13, 12, CYAN, "right");
   drawExplorationMap(x, y, size);
   label("▲ 你", x + 4, y + size + 14, 10.5, PINK, "left");
-  label("◆ 梯", x + 50, y + size + 14, 10.5, CYAN, "left");
-  label("● 宝", x + 95, y + size + 14, 10.5, GOLD, "left");
-  buttons.push({ x, y, w: size, h: size, fn: () => togglePanel("map") });
-  button(293, 541, 112, 57, "背包", GOLD, () => togglePanel("bag"), 17, pack.items.length + " 件 · " + pack.score + " 分");
-  if (inputMode === "pc") {
-    box(373, 535, 34, 19, INK, 5);
-    box(371, 533, 34, 17, "#243459", 5, CREAM, 1.6);
-    label("Tab", 388, 542, 9.5, GOLD, "center", 900);
-  }
-  if (hype.level >= 2 && pulse > 0.08) {
-    g.save();
-    g.globalAlpha = 0.35 + pulse * 0.55;
-    box(291, 539, 116, 61, "transparent", 12, hype.level >= 3 ? PINK : GOLD, 2.6 + pulse * 1.4);
-    g.restore();
+  label(mode === "finale" ? "◆ Boss" : "◆ 梯", x + 44, y + size + 14, 10.5, CYAN, "left");
+  label(mode === "finale" ? "● 机" : "● 宝", x + 95, y + size + 14, 10.5, GOLD, "left");
+  buttons.push({ x, y, w: size, h: size, fn: () => toggleLiveOverlay("map") });
+  if (mode === "finale") {
+    const sn = maze.sniper;
+    const isLock = sn.phase === "lock";
+    const statusCol = isLock ? PINK : sn.phase === "aim" ? GOLD : CYAN;
+    box(293, 541, 112, 57, "#202c4d", 10, statusCol, 2.4);
+    label("电机 " + puzzlesSolved + "/3", 349, 560, 15, GOLD);
+    label(isLock ? "快躲!" : sn.phase === "aim" ? "瞄准" : "上弹", 349, 582, 10.5, isLock ? PINK : CREAM);
+  } else {
+    button(293, 541, 112, 57, "背包", GOLD, () => togglePanel("bag"), 17, pack.items.length + " 件 · " + pack.score + " 分");
+    if (inputMode === "pc") {
+      box(373, 535, 34, 19, INK, 5);
+      box(371, 533, 34, 17, "#243459", 5, CREAM, 1.6);
+      label("Tab", 388, 542, 9.5, GOLD, "center", 900);
+    }
+    if (hype.level >= 2 && pulse > 0.08) {
+      g.save();
+      g.globalAlpha = 0.35 + pulse * 0.55;
+      box(291, 539, 116, 61, "transparent", 12, hype.level >= 3 ? PINK : GOLD, 2.6 + pulse * 1.4);
+      g.restore();
+    }
   }
 
   const hasAct = Boolean(rhythmGame || nearestTarget);
@@ -1497,6 +1763,8 @@ function drawBackpackTray(cx, cy, scale) {
   g.restore();
 }
 
+const GOLD_SIGNAL_BEAT = Math.max(...treasures.filter((spec) => spec.rarity < 3).map((spec) => spec.searchBeats));
+
 function drawOverlay() {
   buttons = [];
   if (panel === "loot" && activeContainer) {
@@ -1531,10 +1799,10 @@ function drawOverlay() {
     const curSearching = activeContainer.slots.find((s) => s.state === "searching");
     if (curSearching) {
       const elapsedB = (curSearching.progress || 0) * curSearching.durationBeats;
-      const isHotGold = (goldStreak >= 1 && elapsedB >= 3.0) || elapsedB >= 3.2;
-      const toneHint = goldStreak >= 1 && elapsedB >= 3.0
+      const isHotGold = elapsedB >= GOLD_SIGNAL_BEAT;
+      const toneHint = isHotGold && goldStreak >= 1
         ? "★ 连金共鸣!! ×" + (goldStreak + 1)
-        : elapsedB >= 3.2
+        : isHotGold
           ? "⚡ 传说金色信号!!"
           : searchChain >= 2
             ? "♪ 连续摸金 ×" + searchChain + " · 升温"
@@ -1578,8 +1846,8 @@ function drawOverlay() {
       } else if (slot.state === "searching") {
         const prog = slot.progress || 0;
         const elapsedB = prog * slot.durationBeats;
-        const hotSearch = elapsedB >= 3.2 || goldStreak >= 1;
-        const ringColor = elapsedB >= 3.2 ? GOLD : elapsedB >= 2.0 ? "#d373ff" : CYAN;
+        const hotSearch = elapsedB >= GOLD_SIGNAL_BEAT;
+        const ringColor = hotSearch ? GOLD : elapsedB >= 2.0 ? "#d373ff" : CYAN;
         box(sx, sy, sw, sh, "#253459", 12, ringColor, hotSearch ? 2.6 + pulse * 0.9 : 2.6);
 
         box(sx + 14, sy + 30, 66, 66, "rgba(14, 19, 36, 0.72)", 12, hotSearch ? GOLD : "#3b5080", 1.8);
@@ -1717,28 +1985,27 @@ function drawOverlay() {
     return;
   }
 
-  box(22, 116, 382, 514, INK, 16);
-  box(16, 110, 382, 514, CREAM, 16, INK, 3.2);
-
   if (panel === "shop") {
-    label("背包工坊", 34, 138, 22, INK, "left");
-    box(262, 122, 120, 30, GOLD, 8, INK, 2.2);
-    label("积分 " + bankPoints, 322, 137, 13, INK);
+    box(22, 82, 382, 586, INK, 16);
+    box(16, 76, 382, 586, CREAM, 16, INK, 3.2);
+    label("背包工坊", 34, 102, 22, INK, "left");
+    box(262, 87, 120, 28, GOLD, 8, INK, 2.2);
+    label("积分 " + bankPoints, 322, 101, 13, INK);
 
     PACK_SHAPES.forEach((sh, i) => {
-      const cy = 162 + i * 76;
+      const cy = 124 + i * 66;
       const owned = ownedPacks.includes(sh.id);
       const active = equippedPack === sh.id;
       const canBuy = bankPoints >= sh.cost;
-      box(28, cy, 358, 68, active ? "#fff6d1" : "#f4e8c4", 10, active ? ORANGE : INK, active ? 2.8 : 2);
-      drawMiniPackShape(sh, 36, cy + 8, 56, 52);
-      label(sh.name, 102, cy + 20, 14, INK, "left");
-      label(sh.capTag, 198, cy + 20, 11, "#2b5b6b", "left");
-      label(sh.desc, 102, cy + 44, 10.2, "#3a546e", "left", 750);
+      box(28, cy, 358, 60, active ? "#fff6d1" : "#f4e8c4", 10, active ? ORANGE : INK, active ? 2.6 : 2);
+      drawMiniPackShape(sh, 35, cy + 6, 52, 48);
+      label(sh.name, 96, cy + 18, 13.5, INK, "left");
+      label(sh.capTag, 190, cy + 18, 10.5, "#2b5b6b", "left");
+      label(sh.desc, 96, cy + 40, 9.8, "#3a546e", "left", 750);
 
       const bText = active ? "使用中" : owned ? "装备" : sh.cost + "分";
       const bFill = active ? CYAN : owned ? GOLD : canBuy ? ORANGE : "#9aa8bf";
-      button(296, cy + 13, 82, 42, bText, bFill, () => {
+      button(296, cy + 10, 82, 40, bText, bFill, () => {
         if (active) return;
         if (owned) {
           equippedPack = sh.id;
@@ -1757,12 +2024,54 @@ function drawOverlay() {
         } else {
           music.hit("miss");
         }
-      }, 13);
+      }, 12.5);
     });
 
-    button(76, 550, 262, 52, "合上", CYAN, () => { panel = ""; }, 16);
+    // 6th Finale Unlock Card (Requires all 5 packs + 3000 pts)
+    const fy = 458;
+    const allBagsOwned = PACK_SHAPES.every((sh) => ownedPacks.includes(sh.id));
+    const canUnlockFinale = allBagsOwned && bankPoints >= 3000;
+    box(28, fy, 358, 92, finaleUnlocked ? "#24193d" : "#1c2642", 12, finaleUnlocked ? GOLD : PINK, 2.8);
+    box(36, fy + 10, 56, 72, "#131b30", 8, finaleUnlocked ? GOLD : CYAN, 1.8);
+    label("🤖", 64, fy + 38, 26, GOLD);
+    label("终极", 64, fy + 66, 9.5, CYAN);
+    label("🔥 终极结局 · 复仇废铁王", 100, fy + 22, 13.5, GOLD, "left");
+    label(
+      finaleUnlocked
+        ? (finaleBestTime > 0 ? "已解锁 · 最快通关：" + finaleBestTime.toFixed(2) + " 秒" : "已解锁 · 60s 潜行修机反杀老大！")
+        : "需先解锁全部 " + ownedPacks.length + "/5 背包 + 3000 分",
+      100,
+      fy + 46,
+      10.2,
+      finaleUnlocked ? CYAN : CREAM,
+      "left",
+      800
+    );
+    label("无搜索 · 修机开捷径 · 躲狙破门暴揍老大", 100, fy + 68, 9.6, "#a6bddb", "left", 750);
+
+    const fBtnTxt = finaleUnlocked ? "挑战结局" : !allBagsOwned ? "背包 " + ownedPacks.length + "/5" : "3000解锁";
+    const fBtnCol = finaleUnlocked ? ORANGE : canUnlockFinale ? GOLD : "#7382a3";
+    button(288, fy + 22, 90, 48, fBtnTxt, fBtnCol, () => {
+      if (finaleUnlocked) {
+        beginFinale();
+        return;
+      }
+      if (!allBagsOwned || bankPoints < 3000) {
+        music.hit("miss");
+        return;
+      }
+      bankPoints -= 3000;
+      finaleUnlocked = true;
+      saveMeta();
+      music.hit("vault");
+    }, 12);
+
+    button(76, 594, 262, 52, "合上", CYAN, () => { panel = ""; }, 16);
     return;
   }
+
+  box(22, 116, 382, 514, INK, 16);
+  box(16, 110, 382, 514, CREAM, 16, INK, 3.2);
 
   if (panel === "codex") {
     const discovered = Object.keys(codex).filter((k) => codex[k]?.count > 0).length;
@@ -1838,22 +2147,53 @@ function drawOverlay() {
     button(76, 544, 262, 54, "知道了，出发！", CYAN, () => { panel = ""; }, 17);
     return;
   }
-
-  if (panel === "map") {
-    label("地牢探路蓝图", 207, 148, 25, INK);
-    label("仅显示已经过并记录的区域 · 未经过处蒙版遮蔽", 207, 180, 12, "#3c5470");
-
-    const mapBox = 289;
-    const sx = (W - mapBox) * 0.5 - 3, sy = 204;
-    box(sx - 7, sy - 7, mapBox + 14, mapBox + 14, INK, 10);
-
-    drawExplorationMap(sx, sy, mapBox);
-    label("▲ 当前位置       ◆ 撤离电梯       ● 宝物", 207, 518, 12, INK);
-    button(80, 544, 254, 50, "收起地图", CYAN, () => togglePanel("map"), 16);
-  }
 }
 
 function drawResult() {
+  if (mode === "finaleEnd") {
+    box(0, 64, W, H - 64, "rgba(12, 17, 32, 0.78)");
+    box(26, 134, 374, 372, INK, 16);
+    box(20, 128, 374, 372, CREAM, 16, INK, 3.2);
+
+    comicBurst(207, 192, 58, 36, 10, finaleWon ? GOLD : PINK, INK, 2.6);
+    label(finaleWon ? "🤖" : "💥", 207, 194, 32, INK);
+
+    label(finaleWon ? "终极通关!!" : "挑战失败!", 207, 258, 33, INK, "center", 980);
+    label(
+      finaleWon ? "垃圾拼装机甲暴揍老大大获全胜！" : (finaleFailReason || "就差一点！小心红光狙击与跟班"),
+      207,
+      294,
+      13.5,
+      finaleWon ? "#2b5b6b" : PINK
+    );
+
+    box(44, 316, 326, 110, INK, 10);
+    if (finaleWon) {
+      label("本次耗时：" + finaleElapsed.toFixed(2) + " 秒" + (finaleIsNewBest ? " ★ 新纪录!" : ""), 207, 344, 18, GOLD);
+      label("最快耗时：" + finaleBestTime.toFixed(2) + " 秒", 207, 374, 15, CYAN);
+      label("捡垃圾总积分：" + careerScore + " 分", 207, 404, 15, CREAM);
+    } else {
+      label("电机进度：" + puzzlesSolved + " / 3", 207, 356, 24, GOLD);
+      label("捡垃圾总积分：" + careerScore + " 分", 207, 396, 14, CYAN);
+    }
+
+    label("善用护盾与节奏闪避，冲击更快纪录！", 207, 466, 11, "#3b6b64");
+
+    button(30, 524, 360, 54, "重新进行这一关  ▶", ORANGE, beginFinale, 20);
+    if (finaleWon) {
+      button(30, 588, 174, 46, "重看结局动画", GOLD, () => {
+        const collected = Object.keys(codex).filter((k) => codex[k]?.count > 0).map(Number);
+        mode = "ending";
+        ending.start(collected);
+        music.start("ending");
+      }, 14);
+      button(216, 588, 174, 46, "回去捡垃圾", CYAN, () => { mode = "home"; left = RUN_TIME; reset(); music.setMode("menu"); }, 14);
+    } else {
+      button(30, 588, 360, 48, "回去继续地牢捡垃圾", CYAN, () => { mode = "home"; left = RUN_TIME; reset(); music.setMode("menu"); }, 16);
+    }
+    return;
+  }
+
   box(0, 64, W, H - 64, "rgba(12, 17, 32, 0.72)");
   box(26, 152, 374, 344, INK, 16);
   box(20, 146, 374, 344, CREAM, 16, INK, 3.2);
@@ -1862,13 +2202,13 @@ function drawResult() {
   toy(won ? 5 : 0, 207, 214, won ? 0 : -0.25, 0.85);
 
   label(won ? "撤离成功!!" : "时间到了!", 207, 286, 34, INK, "center", 980);
-  label(won ? pack.items.length + " 件宝物成功带出地牢" : "本局宝物遗憾遗落在地牢中", 207, 324, 15, "#36546c");
+  label(won ? runResult.itemCount + " 件宝物成功带出地牢" : "本局宝物遗憾遗落在地牢中", 207, 324, 15, "#36546c");
 
   box(44, 348, 326, 66, INK, 10);
-  label((won ? pack.score : 0) + " 分", 207, 382, 34, won ? CYAN : ORANGE, "center", 980);
+  label(runResult.score + " 分", 207, 382, 34, won ? CYAN : ORANGE, "center", 980);
 
   label("解开谜题：" + puzzlesSolved + "/" + maze.totalPuzzles() + "   ·   探索度：" + exploredRatio() + "%", 207, 440, 13, INK);
-  label(won ? "获得 +" + pack.score + " 积分 · 可用积分：" + bankPoints : "最高带出：" + best + " 分 · 可用积分：" + bankPoints, 207, 466, 12, "#3b6b64");
+  label(won ? "获得 +" + runResult.score + " 积分 · 可用积分：" + bankPoints : "最高带出：" + best + " 分 · 可用积分：" + bankPoints, 207, 466, 12, "#3b6b64");
 
   button(30, 526, 360, 56, "再探一次  ▶", ORANGE, begin, 22);
   button(30, 594, 174, 46, "背包工坊", GOLD, () => { panel = "shop"; }, 15, "积分 " + bankPoints);
@@ -1879,11 +2219,34 @@ function drawResult() {
 function resize() {
   scaleDpr = Math.min(window.devicePixelRatio || 1, 2);
   const w = window.innerWidth, h = window.innerHeight;
-  canvas.width = Math.round(w * scaleDpr);
-  canvas.height = Math.round(h * scaleDpr);
-  zoom = Math.min(w / W, h / H);
-  ox = (w - W * zoom) * 0.5;
-  oy = (h - H * zoom) * 0.5;
+  if (!hostedDungeon) {
+    // Limit fill rate on high-density WebViews, including tablets in landscape.
+    if (useMobileRendering && w > 0 && h > 0) {
+      scaleDpr = Math.min(scaleDpr, 1.25, Math.sqrt(600000 / (w * h)));
+    }
+    const width = Math.round(w * scaleDpr);
+    const height = Math.round(h * scaleDpr);
+    if (canvas.width !== width) canvas.width = width;
+    if (canvas.height !== height) canvas.height = height;
+  }
+  const bounds = hostedDungeon?.bounds ?? { x: 0, y: 0, w, h };
+  zoom = Math.min(bounds.w / W, bounds.h / H);
+  ox = bounds.x + (bounds.w - W * zoom) * 0.5;
+  oy = bounds.y + (bounds.h - H * zoom) * 0.5;
+}
+
+let viewportPattern;
+function getViewportPattern() {
+  if (viewportPattern) return viewportPattern;
+  const tile = document.createElement("canvas");
+  tile.width = tile.height = 26;
+  const ctx = tile.getContext("2d");
+  ctx.fillStyle = "#0e1424";
+  ctx.fillRect(0, 0, 26, 26);
+  ctx.fillStyle = "#18233d";
+  ctx.fillRect(10, 10, 2.5, 2.5);
+  viewportPattern = g.createPattern(tile, "repeat");
+  return viewportPattern;
 }
 
 function draw() {
@@ -1894,14 +2257,8 @@ function draw() {
   const hype = mode === "run" ? music.getHype() : { level: 0, energy: 0 };
 
   g.setTransform(scaleDpr, 0, 0, scaleDpr, 0, 0);
-  g.fillStyle = "#0e1424";
+  g.fillStyle = getViewportPattern() || "#0e1424";
   g.fillRect(0, 0, innerWidth, innerHeight);
-  g.fillStyle = "#18233d";
-  for (let x = 10; x < innerWidth; x += 26) {
-    for (let y = 10; y < innerHeight; y += 26) {
-      g.fillRect(x, y, 2.5, 2.5);
-    }
-  }
 
   g.translate(ox, oy);
   g.scale(zoom, zoom);
@@ -1915,6 +2272,12 @@ function draw() {
   if (mode === "intro" && !intro.isTransitioning()) {
     intro.draw(g, W, H, pulse, music.isLocked());
     buttons.push({ x: 320, y: 12, w: 86, h: 32, fn: skipIntro });
+    g.restore();
+    return;
+  }
+  if (mode === "ending") {
+    ending.draw(g, W, H, pulse);
+    buttons.push({ x: 320, y: 12, w: 86, h: 32, fn: skipEnding });
     g.restore();
     return;
   }
@@ -1942,7 +2305,9 @@ function draw() {
 
   const view = getView();
   box(view.x - 3, view.y - 3, view.w + 6, view.h + 6, INK, 14);
+  const briefState = mode === "finale" && finaleBrief ? getFinaleBriefView() : null;
   renderDungeon({
+    mobileRendering: useMobileRendering,
     view,
     maze,
     player,
@@ -1951,14 +2316,20 @@ function draw() {
     pulse,
     beatIdx,
     beatFrac,
+    beatPos: music.beatPos(),
     hype,
     stasis: mode === "run" ? Math.min(1, stasisTimer / 1.0) : 0,
     bunny: mode === "run" ? Math.min(1, bunnyTimer / 1.0) : 0,
     bunnyTarget,
     flowClock,
     clock: t,
-    nearestTarget: mode === "run" && !panel ? nearestTarget : null,
-    hoverTarget: mode === "run" && !panel ? hoverTarget : null,
+    nearestTarget: (mode === "run" || (mode === "finale" && !finaleBrief)) && !panel ? nearestTarget : null,
+    hoverTarget: (mode === "run" || (mode === "finale" && !finaleBrief)) && !panel ? hoverTarget : null,
+    nearGenerator: mode === "finale" && !finaleBrief && !panel && nearestTarget?.kind === "generator" ? nearestTarget.obj : null,
+    briefFocus: briefState ? briefState.focus : null,
+    briefGen: briefState ? briefState.gen : null,
+    finaleShields: mode === "finale" ? finaleShields : 0,
+    finaleShieldFlash: mode === "finale" ? finaleShieldFlash : 0,
     rhythmGame,
     popups,
     particles,
@@ -1970,20 +2341,25 @@ function draw() {
     drawHome(t, pulse, reveal, false);
   } else if (mode === "home") {
     drawHome(t, pulse, 1, true);
-  } else if (mode === "run") {
-    const enterAlpha = homeExitAnim > 0 ? Math.min(1, (1 - homeExitAnim) * 1.35) : 1;
-    if (enterAlpha < 1) {
-      g.save();
-      g.globalAlpha = enterAlpha;
-      drawViewportHud(pulse);
-      drawControls(pulse, hype);
-      g.restore();
+  } else if (mode === "run" || mode === "finale") {
+    if (mode === "finale" && finaleBrief) {
+      drawFinaleBriefOverlay(pulse);
     } else {
-      drawViewportHud(pulse);
-      drawControls(pulse, hype);
-    }
-    if (homeExitAnim > 0.01) {
-      drawHome(t, pulse, homeExitAnim, false);
+      drawLiveOverlay();
+      const enterAlpha = homeExitAnim > 0 ? Math.min(1, (1 - homeExitAnim) * 1.35) : 1;
+      if (enterAlpha < 1) {
+        g.save();
+        g.globalAlpha = enterAlpha;
+        drawViewportHud(pulse);
+        drawControls(pulse, hype);
+        g.restore();
+      } else {
+        drawViewportHud(pulse);
+        drawControls(pulse, hype);
+      }
+      if (homeExitAnim > 0.01) {
+        drawHome(t, pulse, homeExitAnim, false);
+      }
     }
   } else {
     drawResult();
@@ -1997,12 +2373,424 @@ function draw() {
   g.restore();
 }
 
+function getFinaleBriefView() {
+  if (!finaleBrief || !maze) return null;
+  const bt = finaleBrief.t;
+  if (bt < 3.4) {
+    return {
+      focus: { x: maze.boss.x, y: maze.boss.y, color: PINK, text: "老大" },
+      gen: null
+    };
+  }
+  if (bt < 6.8) {
+    const gen = maze.generators[0];
+    return {
+      focus: { x: gen.x + 0.5, y: gen.y + 0.5, color: CYAN, text: "电机" },
+      gen
+    };
+  }
+  const h0 = maze.henchmen[0];
+  if (bt < 10.0) {
+    return {
+      focus: { x: h0.x, y: h0.y, color: GOLD, text: "小弟" },
+      gen: null
+    };
+  }
+  return {
+    focus: { x: player.x, y: player.y, color: CYAN, text: "出发!" },
+    gen: null
+  };
+}
+
+const FINALE_TIPS = [
+  {
+    badge: "1 / 3",
+    badgeCol: PINK,
+    title: "老大狙击",
+    line1: "准星追踪后锁红 1 拍开火",
+    line2: "看到地面红框立刻移开！"
+  },
+  {
+    badge: "2 / 3",
+    badgeCol: CYAN,
+    title: "修好 3 台电机",
+    line1: "靠近电机按提示条踩拍交互",
+    line2: "修一半得 1 层防护，修满解锁大门"
+  },
+  {
+    badge: "3 / 3",
+    badgeCol: GOLD,
+    title: "躲避小弟追击",
+    line1: "小弟随拍追击，有防护可震飞或挡狙",
+    line2: "3 台全修完，冲进中控室击败老大！"
+  }
+];
+
+function drawLiveOverlay() {
+  if (panel) return;
+  if (liveOverlay === "map" && !isMobileHud()) {
+    box(222, 76, 182, 203, "rgba(18, 25, 44, 0.86)", 10, CYAN, 2);
+    drawExplorationMap(230, 106, 166);
+    button(230, 80, 166, 22, "收起地图 [M]", CYAN, () => toggleLiveOverlay("map"), 11);
+  } else if (liveOverlay === "help" && mode === "finale") {
+    box(12, 76, 282, 196, "rgba(18, 25, 44, 0.94)", 10, CYAN, 2);
+    FINALE_TIPS.forEach((tip, i) => {
+      const y = 94 + i * 58;
+      label(tip.title, 22, y, 12, tip.badgeCol, "left");
+      label(tip.line1, 22, y + 17, 10.5, CREAM, "left");
+      label(tip.line2, 22, y + 33, 10.5, CREAM, "left");
+    });
+  }
+}
+
+function drawFinaleBriefOverlay(pulse) {
+  const bt = finaleBrief.t;
+  const seg = bt < 3.4 ? 0 : bt < 6.8 ? 1 : 2;
+  const cards = FINALE_TIPS[seg];
+
+  box(0, 524, W, H - 524, "#151d33");
+  g.fillStyle = halftonePattern;
+  g.fillRect(0, 524, W, H - 524);
+  box(0, 524, W, 4, INK);
+
+  const pct = Math.max(0, Math.min(1, bt / finaleBrief.dur));
+  box(22, 536, W - 44, 8, "#0f1528", 4);
+  if (pct > 0) box(22, 536, (W - 44) * pct, 8, cards.badgeCol, 4);
+
+  box(22, 552, 376, 114, "#1e2947", 12, cards.badgeCol, 2.6);
+  box(32, 562, 92, 22, cards.badgeCol, 6, INK, 1.8);
+  label(cards.badge, 78, 573, 10.5, INK);
+  label(cards.title, 134, 573, 13, GOLD, "left");
+  label(cards.line1, 32, 608, 11.2, CREAM, "left", 800);
+  label(cards.line2, 32, 636, 10.8, "#b7cef2", "left", 800);
+
+  button(22, 676, 376, 48, "跳过说明 · 立刻开跑 ⏭", GOLD, () => endFinaleBrief(true), 16 - pulse * 0);
+}
+
+function updateFinaleBrief(dt, t) {
+  const b = finaleBrief;
+  b.t += dt;
+  left = RUN_TIME;
+
+  for (const gen of maze.generators) gen.sparkTimer = Math.max(0, gen.sparkTimer - dt);
+  maze.boss.shellTimer = Math.max(0, maze.boss.shellTimer - dt);
+  for (const h of maze.henchmen) {
+    if (h.hop) {
+      h.hop.t = Math.min(1, h.hop.t + dt / Math.max(0.06, h.hop.dur));
+      const e = 1 - (1 - h.hop.t) * (1 - h.hop.t);
+      h.x = h.hop.fromX + (h.hop.toX - h.hop.fromX) * e;
+      h.y = h.hop.fromY + (h.hop.toY - h.hop.fromY) * e;
+      h.hopZ = Math.sin(h.hop.t * Math.PI) * h.hop.peak;
+      if (h.hop.t >= 1) { h.hop = null; h.hopZ = 0; }
+    } else {
+      h.hopZ = 0;
+    }
+  }
+
+  if (!b.firedReload && b.t >= 0.35) {
+    b.firedReload = true;
+    maze.sniper.phase = "reload";
+    maze.boss.shellTimer = 0.45;
+    music.hitFinale("sniperReload");
+  }
+  if (!b.firedAim && b.t >= 1.4) {
+    b.firedAim = true;
+    maze.sniper.phase = "aim";
+    maze.sniper.beatInCycle = 3;
+    maze.sniper.aimX = player.x;
+    maze.sniper.aimY = player.y;
+    music.hitFinale("sniperAim", 2);
+  }
+  if (!b.firedGen && b.t >= 4.05) {
+    b.firedGen = true;
+    const gen = maze.generators[0];
+    gen.sparkTimer = 0.5;
+    music.hitFinale("genHit", 4);
+    spawnBurst(gen.x + 0.5, gen.y + 0.5, gen.color, 12, true);
+  }
+  if (!b.firedAlert && b.t >= 7.35) {
+    b.firedAlert = true;
+    music.hitFinale("henchAlert");
+  }
+
+  const curBeat = music.beatIndex();
+  if (curBeat > lastProcessedBeat) {
+    lastProcessedBeat = curBeat;
+    const rel = curBeat - finaleStartBeat;
+    if (b.t >= 1.4 && b.t < 3.4) {
+      maze.sniper.beatInCycle = Math.min(5, 2 + (rel % 4));
+      maze.sniper.aimX = maze.boss.x + Math.sin(b.t * 3.5) * 2.4;
+      maze.sniper.aimY = maze.boss.y + 3.2;
+    } else if (b.t >= 3.4) {
+      maze.sniper.phase = "reload";
+    }
+    if (rel % 2 === 0) {
+      for (const h of maze.henchmen) {
+        const gx = h.nextX, gy = h.nextY;
+        if (gx !== h.tx || gy !== h.ty) {
+          h.hop = { fromX: h.x, fromY: h.y, toX: gx + 0.5, toY: gy + 0.5, t: 0, dur: 0.22, peak: 0.85 };
+          h.tx = gx;
+          h.ty = gy;
+        }
+        const wp = h.patrol[h.patrolIdx % h.patrol.length];
+        if (h.tx === wp[0] && h.ty === wp[1]) {
+          h.patrolIdx = (h.patrolIdx + 1) % h.patrol.length;
+        }
+        const nwp = h.patrol[h.patrolIdx % h.patrol.length];
+        const nxt = maze.bfsNextStep(h.tx, h.ty, nwp[0], nwp[1]);
+        h.nextX = nxt.x;
+        h.nextY = nxt.y;
+      }
+    }
+  }
+
+  let tx = maze.boss.x, ty = maze.boss.y;
+  if (b.t < 3.4) {
+    tx = maze.boss.x; ty = maze.boss.y;
+    maze.boss.yaw = Math.sin(b.t * 3.2) * 0.6;
+  } else if (b.t < 6.8) {
+    tx = maze.generators[0].x + 0.5; ty = maze.generators[0].y + 0.5;
+  } else if (b.t < 10.0) {
+    tx = maze.henchmen[0].x; ty = maze.henchmen[0].y;
+  } else {
+    tx = player.x; ty = player.y;
+  }
+  const kCam = 1 - Math.exp(-6.5 * dt);
+  cam.x += (tx - cam.x) * kCam;
+  cam.y += (ty - cam.y) * kCam;
+
+  for (let i = popups.length - 1; i >= 0; i--) {
+    popups[i].life -= dt;
+    if (popups[i].life <= 0) popups.splice(i, 1);
+  }
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const pt = particles[i];
+    pt.x += pt.vx * dt;
+    pt.y += pt.vy * dt;
+    pt.life -= dt;
+    if (pt.life <= 0) particles.splice(i, 1);
+  }
+
+  if (b.t >= b.dur) endFinaleBrief(false);
+}
+
+function blastHenchmanAway(h) {
+  let bx = h.tx, by = h.ty;
+  for (let step = 0; step < 3; step++) {
+    let bestX = bx, bestY = by;
+    let bestD = Math.hypot(bx + 0.5 - player.x, by + 0.5 - player.y);
+    for (const [ox, oy] of [[0, -1], [1, 0], [0, 1], [-1, 0]]) {
+      const nx = bx + ox, ny = by + oy;
+      if (maze.isSolidAtTile(nx, ny)) continue;
+      if (nx >= 7 && nx <= 11 && ny >= 8 && ny <= 10) continue;
+      const d = Math.hypot(nx + 0.5 - player.x, ny + 0.5 - player.y);
+      if (d > bestD + 0.05) {
+        bestD = d;
+        bestX = nx;
+        bestY = ny;
+      }
+    }
+    if (bestX === bx && bestY === by) break;
+    bx = bestX;
+    by = bestY;
+  }
+  h.hop = { fromX: h.x, fromY: h.y, toX: bx + 0.5, toY: by + 0.5, t: 0, dur: 0.28, peak: 1.35 };
+  h.tx = bx;
+  h.ty = by;
+  h.nextX = bx;
+  h.nextY = by;
+  h.stunBeats = 6;
+  h.state = "patrol";
+  h.loseBeats = 0;
+}
+
+function updateFinaleEntities(dt, t) {
+  finaleShieldFlash = Math.max(0, finaleShieldFlash - dt * 2.4);
+  for (const gen of maze.generators) {
+    gen.sparkTimer = Math.max(0, gen.sparkTimer - dt);
+    gen.backfireTimer = Math.max(0, gen.backfireTimer - dt);
+  }
+  maze.boss.recoil = Math.max(0, maze.boss.recoil - dt * 3.5);
+  maze.boss.shellTimer = Math.max(0, maze.boss.shellTimer - dt);
+  maze.sniper.fireFlash = Math.max(0, maze.sniper.fireFlash - dt * 2.5);
+
+  if (maze.sniper.phase === "aim") {
+    const kAim = 1 - Math.exp(-9.5 * dt);
+    maze.sniper.aimX += (player.x - maze.sniper.aimX) * kAim;
+    maze.sniper.aimY += (player.y - maze.sniper.aimY) * kAim;
+  }
+  maze.boss.yaw = Math.atan2(maze.sniper.aimY - maze.boss.y, maze.sniper.aimX - maze.boss.x);
+
+  for (const h of maze.henchmen) {
+    h.alertTimer = Math.max(0, h.alertTimer - dt);
+    if (h.hop) {
+      h.hop.t = Math.min(1, h.hop.t + dt / Math.max(0.06, h.hop.dur));
+      const e = 1 - (1 - h.hop.t) * (1 - h.hop.t);
+      h.x = h.hop.fromX + (h.hop.toX - h.hop.fromX) * e;
+      h.y = h.hop.fromY + (h.hop.toY - h.hop.fromY) * e;
+      h.hopZ = Math.sin(h.hop.t * Math.PI) * h.hop.peak;
+      if (h.hop.t >= 1) {
+        h.hop = null;
+        h.hopZ = 0;
+      }
+    } else {
+      h.hopZ = 0;
+    }
+    if (player.invuln <= 0 && h.stunBeats <= 0 && Math.hypot(player.x - h.x, player.y - h.y) < 0.48) {
+      if (finaleShields > 0) {
+        finaleShields--;
+        finaleShieldFlash = 1.0;
+        player.invuln = 1.35;
+        player.hurt = 0.35;
+        blastHenchmanAway(h);
+        music.hitFinale("shieldBreak");
+        addShake(8.5);
+        spawnBurst(player.x, player.y, CYAN, 18, true);
+        spawnBurst(h.x, h.y, GOLD, 14, true);
+        spawnPopup(player.x, player.y - 0.55, "🛡 震飞小弟!", CYAN, INK, true, 14);
+      } else {
+        finishFinale(false, "被小弟抓住了！");
+        return true;
+      }
+    }
+  }
+
+  if (puzzlesSolved >= 3 && player.x >= 7.7 && player.x <= 11.3 && player.y >= 7.7 && player.y <= 11.3) {
+    finishFinale(true);
+    return true;
+  }
+  return false;
+}
+
+function stepFinaleBeat(curBeat) {
+  const relBeat = Math.max(0, curBeat - finaleStartBeat);
+  const cyc = relBeat % 8;
+  const sn = maze.sniper;
+  sn.beatInCycle = cyc;
+
+  // 1. Boss Sniper 8-beat loop: 0-1 Reload -> 2-5 Track Aim -> 6 Red-Lock -> 7 Fire!
+  if (cyc === 0 || cyc === 1) {
+    sn.phase = "reload";
+    if (cyc === 0) {
+      maze.boss.shellTimer = 0.45;
+      music.hitFinale("sniperReload");
+    }
+  } else if (cyc >= 2 && cyc <= 5) {
+    sn.phase = "aim";
+    music.hitFinale("sniperAim", cyc - 2);
+  } else if (cyc === 6) {
+    sn.phase = "lock";
+    sn.lockX = Math.floor(player.x);
+    sn.lockY = Math.floor(player.y);
+    sn.aimX = sn.lockX + 0.5;
+    sn.aimY = sn.lockY + 0.5;
+    music.hitFinale("sniperLock");
+  } else {
+    sn.phase = "fire";
+    sn.shotCount++;
+    maze.boss.recoil = 1.0;
+    sn.fireFlash = 0.45;
+    sn.tracerFrom = [maze.boss.x, maze.boss.y];
+    sn.tracerTo = [sn.lockX + 0.5, sn.lockY + 0.5];
+    addShake(7.5);
+    music.hitFinale("sniperFire");
+    spawnBurst(sn.lockX + 0.5, sn.lockY + 0.5, GOLD, 16, true);
+
+    if (Math.floor(player.x) === sn.lockX && Math.floor(player.y) === sn.lockY) {
+      if (player.invuln > 0) {
+        // Brief post-shield invulnerability frames
+      } else if (finaleShields > 0) {
+        finaleShields--;
+        finaleShieldFlash = 1.0;
+        player.invuln = 1.1;
+        player.hurt = 0.35;
+        music.hitFinale("shieldBreak");
+        addShake(9);
+        spawnBurst(player.x, player.y, CYAN, 20, true);
+        spawnPopup(player.x, player.y - 0.55, "🛡 抵挡狙击!", CYAN, INK, true, 14);
+      } else {
+        finishFinale(false, "被老大的狙击击中了！");
+        return true;
+      }
+    }
+    sn.dodgedCount++;
+
+    for (const h of maze.henchmen) {
+      const hitTile = h.tx === sn.lockX && h.ty === sn.lockY;
+      const hitPos = Math.hypot(h.x - (sn.lockX + 0.5), h.y - (sn.lockY + 0.5)) < 0.72;
+      if (hitTile || hitPos) {
+        h.stunBeats = 10;
+        h.hop = null;
+        h.hopZ = 0;
+        h.state = "patrol";
+        h.nextX = h.tx;
+        h.nextY = h.ty;
+        music.hitFinale("henchStun");
+        addShake(5);
+        spawnBurst(h.x, h.y, GOLD, 16, true);
+      }
+    }
+  }
+
+  // 2. 2 Henchmen AI: spots on every beat, hops 1 tile every 2 beats
+  const ptx = Math.floor(player.x), pty = Math.floor(player.y);
+  for (const h of maze.henchmen) {
+    if (h.stunBeats > 0) {
+      h.stunBeats--;
+      continue;
+    }
+    const dPlayer = Math.hypot(player.x - h.x, player.y - h.y);
+    const sees = dPlayer < 5.2 || maze.hasLineOfSight(h.x, h.y, player.x, player.y, 9.8);
+    if (sees) {
+      if (h.state !== "chase") {
+        music.hitFinale("henchAlert");
+      }
+      h.state = "chase";
+      h.targetX = ptx;
+      h.targetY = pty;
+      h.loseBeats = 14;
+    } else if (h.state === "chase" || h.state === "investigate") {
+      h.loseBeats--;
+      if (h.loseBeats <= 0) h.state = "patrol";
+    }
+
+    if (relBeat % 2 === 0) {
+      const gx = h.nextX, gy = h.nextY;
+      if (gx !== h.tx || gy !== h.ty) {
+        h.hop = { fromX: h.x, fromY: h.y, toX: gx + 0.5, toY: gy + 0.5, t: 0, dur: 0.22, peak: 0.85 };
+        h.tx = gx;
+        h.ty = gy;
+        if (Math.hypot(player.x - h.x, player.y - h.y) < 5.5) music.hit("step");
+      }
+      if (h.state === "chase" || h.state === "investigate") {
+        const nxt = maze.bfsNextStep(h.tx, h.ty, h.targetX, h.targetY);
+        h.nextX = nxt.x;
+        h.nextY = nxt.y;
+        if (h.state === "investigate" && h.tx === h.targetX && h.ty === h.targetY) {
+          h.state = "patrol";
+        }
+      } else {
+        const wp = h.patrol[h.patrolIdx % h.patrol.length];
+        if (h.tx === wp[0] && h.ty === wp[1]) {
+          h.patrolIdx = (h.patrolIdx + 1) % h.patrol.length;
+        }
+        const nwp = h.patrol[h.patrolIdx % h.patrol.length];
+        const nxt = maze.bfsNextStep(h.tx, h.ty, nwp[0], nwp[1]);
+        h.nextX = nxt.x;
+        h.nextY = nxt.y;
+      }
+    }
+  }
+  return false;
+}
+
 function update(dt) {
   const t = now();
   stasisTimer = mode === "run" ? Math.max(0, stasisTimer - dt) : 0;
   bunnyTimer = mode === "run" ? Math.max(0, bunnyTimer - dt) : 0;
   music.setTempoScale(mode === "run" && stasisTimer > 0 ? 0.56 : 1.0);
-  music.update(mode === "run" ? left : RUN_TIME, RUN_TIME, dt, mode === "run" ? pack.score : 0);
+  const musicScoreArg = mode === "ending" ? ending.getTime() : mode === "finale" ? puzzlesSolved : mode === "run" ? pack.score : 0;
+  music.update(mode === "run" || mode === "finale" ? left : RUN_TIME, RUN_TIME, dt, musicScoreArg);
   flowClock += dt * music.getTempoScale();
   if (mode === "intro") {
     intro.update(dt, {
@@ -2016,6 +2804,16 @@ function update(dt) {
     cam.y = player.y + getHomeCamOffsetY();
     return;
   }
+  if (mode === "ending") {
+    ending.update(dt, {
+      onSfx: (name, p) => music.hitFinale(name, p),
+      onFinish: () => {
+        mode = "finaleEnd";
+        music.setMode("menu");
+      }
+    });
+    return;
+  }
   if (mode === "home") {
     player.yaw = Math.sin(t * 1.15) * 1.1;
     player.speed = 0;
@@ -2023,88 +2821,97 @@ function update(dt) {
     cam.y = player.y + getHomeCamOffsetY();
     return;
   }
-  if (mode !== "run") return;
+  if (mode !== "run" && mode !== "finale") return;
+  if (mode === "finale" && finaleBrief) {
+    updateFinaleBrief(dt, t);
+    return;
+  }
   if (homeExitAnim > 0) homeExitAnim = Math.max(0, homeExitAnim - dt * 3.1);
 
   left = Math.max(0, deadline - t);
   if (left <= 0) {
-    finish(false);
+    if (mode === "finale") finishFinale(false, "60 秒时间耗尽！");
+    else finish(false);
     return;
   }
 
   const curBeat = music.beatIndex();
   if (curBeat > lastProcessedBeat) {
     lastProcessedBeat = curBeat;
-    const beatEvents = pack.onBeat(curBeat);
-    for (const ev of beatEvents) {
-      if (ev.type === "bomb") {
-        if (!panel && !rhythmGame) {
-          const a = player.yaw + Math.PI * (0.45 + Math.random() * 1.1);
-          player.kx = Math.max(-7.8, Math.min(7.8, (player.kx || 0) + Math.cos(a) * 5.2));
-          player.ky = Math.max(-7.8, Math.min(7.8, (player.ky || 0) + Math.sin(a) * 5.2));
-          addShake(6.5);
-          music.hit("boom");
-          spawnBurst(player.x, player.y, ORANGE, 14, true);
-          spawnPopup(player.x, player.y - 0.55, "BOOM!!", ORANGE, INK, true, 15);
-        } else {
-          spawnPackShards(ev.body.position.x, ev.body.position.y, ORANGE, GOLD, 10, "BOOM!", ORANGE, INK);
-          if (pack.audible) music.hit("boom");
-        }
-      } else if (ev.type === "grow") {
-        recordCodex(ev.body.kind, ev.value, false);
-        if (panel === "bag" || panel === "loot") {
-          spawnPackShards(ev.body.position.x, ev.body.position.y - 10, GOLD, CYAN, 4, "+" + ev.delta, GOLD, INK);
-          music.hit("growTick", 0, ev.maxed ? 1 : 0);
-        } else {
-          spawnBurst(player.x, player.y, GOLD, 4, true);
-          if (ev.maxed) {
-            spawnPopup(player.x, player.y - 0.55, "水晶满级 " + ev.value + "!", GOLD, INK, true, 13);
-          } else if (curBeat % 4 === 0) {
-            spawnPopup(player.x, player.y - 0.45, "+" + ev.delta + "分", GOLD, INK, false, 11);
+    if (mode === "finale") {
+      if (stepFinaleBeat(curBeat)) return;
+    } else {
+      const beatEvents = pack.onBeat(curBeat);
+      for (const ev of beatEvents) {
+        if (ev.type === "bomb") {
+          if (!panel && !rhythmGame) {
+            const a = player.yaw + Math.PI * (0.45 + Math.random() * 1.1);
+            player.kx = Math.max(-7.8, Math.min(7.8, (player.kx || 0) + Math.cos(a) * 5.2));
+            player.ky = Math.max(-7.8, Math.min(7.8, (player.ky || 0) + Math.sin(a) * 5.2));
+            addShake(6.5);
+            music.hit("boom");
+            spawnBurst(player.x, player.y, ORANGE, 14, true);
+            spawnPopup(player.x, player.y - 0.55, "BOOM!!", ORANGE, INK, true, 15);
+          } else {
+            spawnPackShards(ev.body.position.x, ev.body.position.y, ORANGE, GOLD, 10, "BOOM!", ORANGE, INK);
+            if (pack.audible) music.hit("boom");
+          }
+        } else if (ev.type === "grow") {
+          recordCodex(ev.body.kind, ev.value, false);
+          if (panel === "bag" || panel === "loot") {
+            spawnPackShards(ev.body.position.x, ev.body.position.y - 10, GOLD, CYAN, 4, "+" + ev.delta, GOLD, INK);
+            music.hit("growTick", 0, ev.maxed ? 1 : 0);
+          } else {
+            spawnBurst(player.x, player.y, GOLD, 4, true);
+            if (ev.maxed) {
+              spawnPopup(player.x, player.y - 0.55, "水晶满级 " + ev.value + "!", GOLD, INK, true, 13);
+            } else if (curBeat % 4 === 0) {
+              spawnPopup(player.x, player.y - 0.45, "+" + ev.delta + "分", GOLD, INK, false, 11);
+            }
+          }
+        } else if (ev.type === "boost") {
+          player.boostTimer = Math.max(player.boostTimer || 0, 0.58);
+          if (!panel && !rhythmGame) {
+            spawnBurst(player.x, player.y, CYAN, 4, true);
+          }
+        } else if (ev.type === "hop") {
+          if (panel === "bag" || panel === "loot") {
+            spawnPackShards(ev.body.position.x, ev.body.position.y, "#5df29a", GOLD, 5, "BOING!", "#5df29a", INK);
+            music.hit("boing");
+          }
+        } else if (ev.type === "clock") {
+          deadline += ev.bonusSec;
+          music.hit("clockTick");
+          if (!panel) {
+            spawnBurst(player.x, player.y, GOLD, 10, true);
+            spawnPopup(player.x, player.y - 0.6, "♪ +" + ev.bonusSec + "s!", GOLD, INK, true, 13);
+          } else {
+            spawnPackShards(ev.body.position.x, ev.body.position.y - 10, GOLD, CREAM, 6, "+" + ev.bonusSec + "s!", GOLD, INK);
           }
         }
-      } else if (ev.type === "boost") {
-        player.boostTimer = Math.max(player.boostTimer || 0, 0.58);
-        if (!panel && !rhythmGame) {
-          spawnBurst(player.x, player.y, CYAN, 4, true);
-        }
-      } else if (ev.type === "hop") {
-        if (panel === "bag" || panel === "loot") {
-          spawnPackShards(ev.body.position.x, ev.body.position.y, "#5df29a", GOLD, 5, "BOING!", "#5df29a", INK);
-          music.hit("boing");
-        }
-      } else if (ev.type === "clock") {
-        deadline += ev.bonusSec;
-        music.hit("clockTick");
-        if (!panel) {
-          spawnBurst(player.x, player.y, GOLD, 10, true);
-          spawnPopup(player.x, player.y - 0.6, "♪ +" + ev.bonusSec + "s!", GOLD, INK, true, 13);
-        } else {
-          spawnPackShards(ev.body.position.x, ev.body.position.y - 10, GOLD, CREAM, 6, "+" + ev.bonusSec + "s!", GOLD, INK);
-        }
       }
-    }
 
-    if (bunnyTimer > 0 && !panel && !rhythmGame) {
-      const dir = getCardinalInputDir() || bunnyQueuedDir;
-      bunnyQueuedDir = null;
-      const curX = player.hop ? player.hop.toX : player.x;
-      const curY = player.hop ? player.hop.toY : player.y;
-      const tx = Math.floor(curX), ty = Math.floor(curY);
-      const hopDur = Math.max(0.14, Math.min(0.28, (60 / Math.max(50, music.getBpm())) * 0.38));
-      if (dir) {
-        player.yaw = Math.atan2(dir.dx, dir.dy);
-        const nx = tx + dir.dx, ny = ty + dir.dy;
-        if (!maze.isSolidAtTile(nx, ny)) {
-          player.hop = { fromX: player.x, fromY: player.y, toX: nx + 0.5, toY: ny + 0.5, t: 0, dur: hopDur, peak: 1.0 };
-          music.hit("boing");
-          spawnBurst(player.x, player.y, "#5df29a", 5, false);
+      if (bunnyTimer > 0 && !panel && !rhythmGame) {
+        const dir = getCardinalInputDir() || bunnyQueuedDir;
+        bunnyQueuedDir = null;
+        const curX = player.hop ? player.hop.toX : player.x;
+        const curY = player.hop ? player.hop.toY : player.y;
+        const tx = Math.floor(curX), ty = Math.floor(curY);
+        const hopDur = Math.max(0.14, Math.min(0.28, (60 / Math.max(50, music.getBpm())) * 0.38));
+        if (dir) {
+          player.yaw = Math.atan2(dir.dx, dir.dy);
+          const nx = tx + dir.dx, ny = ty + dir.dy;
+          if (!maze.isSolidAtTile(nx, ny)) {
+            player.hop = { fromX: player.x, fromY: player.y, toX: nx + 0.5, toY: ny + 0.5, t: 0, dur: hopDur, peak: 1.0 };
+            music.hit("boing");
+            spawnBurst(player.x, player.y, "#5df29a", 5, false);
+          } else {
+            player.hop = { fromX: player.x, fromY: player.y, toX: tx + 0.5, toY: ty + 0.5, t: 0, dur: hopDur * 0.85, peak: 0.55 };
+            music.hit("step");
+          }
         } else {
-          player.hop = { fromX: player.x, fromY: player.y, toX: tx + 0.5, toY: ty + 0.5, t: 0, dur: hopDur * 0.85, peak: 0.55 };
-          music.hit("step");
+          player.hop = { fromX: player.x, fromY: player.y, toX: tx + 0.5, toY: ty + 0.5, t: 0, dur: hopDur * 0.85, peak: 0.45 };
         }
-      } else {
-        player.hop = { fromX: player.x, fromY: player.y, toX: tx + 0.5, toY: ty + 0.5, t: 0, dur: hopDur * 0.85, peak: 0.45 };
       }
     }
   }
@@ -2341,6 +3148,10 @@ function update(dt) {
     }
   }
 
+  if (mode === "finale") {
+    if (updateFinaleEntities(dt, t)) return;
+  }
+
   maze.updateFog(player.x, player.y, dt);
 
   const lookX = Math.sin(player.yaw) * 0.3 * player.speed;
@@ -2381,16 +3192,24 @@ function update(dt) {
   }
 }
 
-function frame() {
+let nextMobileFrame = 0;
+function frame(frameTime) {
+  requestAnimationFrame(frame);
+  if (useMobileRendering) {
+    if (frameTime + 0.5 < nextMobileFrame) return;
+    nextMobileFrame = Math.max(frameTime, nextMobileFrame + 1000 / 60);
+  }
   const t = now();
   const dt = Math.min(0.08, Math.max(0, t - last));
   last = t;
   update(dt);
   draw();
-  requestAnimationFrame(frame);
 }
 
 function toLogical(e) {
+  if (Number.isFinite(e.canvasX) && Number.isFinite(e.canvasY)) {
+    return { x: (e.canvasX / scaleDpr - ox) / zoom, y: (e.canvasY / scaleDpr - oy) / zoom };
+  }
   const rect = canvas.getBoundingClientRect();
   return {
     x: (e.clientX - rect.left - ox) / zoom,
@@ -2449,15 +3268,22 @@ function updateJoyFromPoint(p) {
 }
 
 canvas.addEventListener("pointerdown", (e) => {
+  if (hostedDungeon && pausedAt !== null) return;
   music.unlock();
-  if (e.pointerType === "touch") inputMode = "touch";
+  if (hostedDungeon || e.pointerType === "touch") inputMode = "touch";
   else if (e.pointerType === "mouse") inputMode = "pc";
 
-  canvas.setPointerCapture?.(e.pointerId);
+  if (e.pointerId != null) {
+    try { canvas.setPointerCapture?.(e.pointerId); } catch {}
+  }
   const p = toLogical(e);
 
   if (mode === "run" && now() >= deadline) {
     finish(false);
+    return;
+  }
+  if (mode === "finale" && now() >= deadline) {
+    finishFinale(false, "60 秒时间耗尽！");
     return;
   }
 
@@ -2468,7 +3294,8 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
-  if (mode === "intro") return;
+  if (mode === "intro" || mode === "ending") return;
+  if (mode === "finale" && finaleBrief) return;
 
   if ((panel === "bag" || panel === "loot") && isPointInBagTray(p)) {
     const bp = toBagCoords(p);
@@ -2479,8 +3306,9 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
+  const isActiveRun = mode === "run" || mode === "finale";
   const view = getView();
-  if (mode === "run" && !panel && isMobileHud()) {
+  if (isActiveRun && !panel && isMobileHud()) {
     if (p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h) {
       if (rhythmGame) {
         hitRhythmRing();
@@ -2505,7 +3333,7 @@ canvas.addEventListener("pointerdown", (e) => {
     }
   }
 
-  if (mode === "run" && !panel && !isMobileHud() && joyPointerId === null && p.x < MAP_HUD.x - 8 && p.y > 524) {
+  if (isActiveRun && !panel && !isMobileHud() && joyPointerId === null && p.x < MAP_HUD.x - 8 && p.y > 524) {
     joyPointerId = e.pointerId;
     joy.active = true;
     joy.floating = false;
@@ -2516,7 +3344,7 @@ canvas.addEventListener("pointerdown", (e) => {
     return;
   }
 
-  if (mode === "run" && !panel && p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h) {
+  if (isActiveRun && !panel && p.x >= view.x && p.x <= view.x + view.w && p.y >= view.y && p.y <= view.y + view.h) {
     if (rhythmGame) {
       hitRhythmRing();
       return;
@@ -2526,8 +3354,9 @@ canvas.addEventListener("pointerdown", (e) => {
 });
 
 canvas.addEventListener("pointermove", (e) => {
+  if (hostedDungeon && pausedAt !== null) return;
   const p = toLogical(e);
-  if (e.pointerType === "mouse") {
+  if (!hostedDungeon && e.pointerType === "mouse") {
     const view = getView();
     inputMode = "pc";
     mouseScreen.x = p.x;
@@ -2543,11 +3372,12 @@ canvas.addEventListener("pointermove", (e) => {
 });
 
 function handlePointerEnd(e) {
+  if (hostedDungeon && pausedAt !== null) return;
   const info = pointers.get(e.pointerId);
   pointers.delete(e.pointerId);
 
   if (e.pointerId === joyPointerId) {
-    const wasQuickTap = joy.floating && !joy.moved && e.type === "pointerup" && mode === "run" && !panel;
+    const wasQuickTap = joy.floating && !joy.moved && e.type === "pointerup" && (mode === "run" || mode === "finale") && !panel;
     const tapPt = { x: joy.downX, y: joy.downY };
     resetJoy();
     if (wasQuickTap) handleWorldTap(tapPt, getView());
@@ -2584,7 +3414,7 @@ canvas.addEventListener("pointerup", handlePointerEnd);
 canvas.addEventListener("pointercancel", handlePointerEnd);
 canvas.addEventListener("pointerleave", () => { mouseScreen.inside = false; });
 
-window.addEventListener("keydown", (e) => {
+if (!hostedDungeon) window.addEventListener("keydown", (e) => {
   music.unlock();
   inputMode = "pc";
   const key = e.key.toLowerCase();
@@ -2604,23 +3434,37 @@ window.addEventListener("keydown", (e) => {
     if (key === "escape") skipIntro();
     return;
   }
-  if (mode === "home" && (key === "enter" || key === " ")) {
-    begin();
+  if (mode === "ending") {
+    if (key === "escape") skipEnding();
     return;
   }
-  if (mode !== "run") return;
+  if (mode === "home" || mode === "end") {
+    if (panel) {
+      if (key === "escape") panel = "";
+    } else if (mode === "home" && (key === "enter" || key === " ")) {
+      begin();
+    }
+    return;
+  }
+  if (mode !== "run" && mode !== "finale") return;
+  if (mode === "finale" && finaleBrief) {
+    if (key === " " || key === "enter" || key === "e" || key === "escape") endFinaleBrief(true);
+    return;
+  }
   if (now() >= deadline) {
-    finish(false);
+    if (mode === "finale") finishFinale(false, "60 秒时间耗尽！");
+    else finish(false);
     return;
   }
 
-  if (key === "b" || key === "tab") togglePanel("bag");
-  else if (key === "m") togglePanel("map");
+  if (mode === "run" && (key === "b" || key === "tab")) togglePanel("bag");
+  else if (key === "m") toggleLiveOverlay("map");
   else if (key === "escape") {
     if (panel === "loot") closeLootPanel();
     else {
       pack.release();
-      panel = "";
+      if (panel) panel = "";
+      else liveOverlay = "";
     }
   } else if (panel === "loot" && (key === "e" || key === " ")) {
     takeAllRevealed(activeContainer);
@@ -2638,16 +3482,52 @@ window.addEventListener("blur", () => {
   resetJoy();
 });
 
-reset();
-resize();
-intro.start();
-music.start("intro");
-const unlockAudioOnGesture = () => music.unlock();
-window.addEventListener("pointerdown", unlockAudioOnGesture, { capture: true, passive: true });
-window.addEventListener("touchstart", unlockAudioOnGesture, { capture: true, passive: true });
-window.addEventListener("keydown", unlockAudioOnGesture, { capture: true, passive: true });
-last = now();
-canvas.tabIndex = 0;
-canvas.focus?.();
-window.addEventListener("resize", resize);
-requestAnimationFrame(frame);
+if (hostedDungeon) {
+  pausedAt = performance.now() / 1000;
+  let initialized = false;
+  hostedDungeon.game = {
+    loadMeta,
+    playOpenCue(perfect) { music.hit(perfect ? "perfect" : "pickup"); },
+    drawFeedToy(kind, x, y, angle, scale) { toy(kind, x, y, angle, scale); },
+    layout: resize,
+    mount() {
+      if (pausedAt !== null) pausedSeconds += performance.now() / 1000 - pausedAt;
+      pausedAt = null;
+      if (!initialized) {
+        initialized = true;
+        inputMode = "touch";
+        startIntro();
+      }
+      resize();
+      music.unlock();
+    },
+    queueFeedLoot(kind) {
+      pendingFeedLoot = kind;
+    },
+    pause() {
+      if (pausedAt === null) pausedAt = performance.now() / 1000;
+      keys.clear();
+      pointers.clear();
+      bagPointerId = null;
+      resetJoy();
+      pack?.release();
+      music.suspend();
+    },
+    render: draw,
+    update
+  };
+} else {
+  reset();
+  resize();
+  intro.start();
+  music.start("intro");
+  const unlockAudioOnGesture = () => music.unlock();
+  window.addEventListener("pointerdown", unlockAudioOnGesture, { capture: true, passive: true });
+  window.addEventListener("touchstart", unlockAudioOnGesture, { capture: true, passive: true });
+  window.addEventListener("keydown", unlockAudioOnGesture, { capture: true, passive: true });
+  last = now();
+  canvas.tabIndex = 0;
+  canvas.focus?.();
+  window.addEventListener("resize", resize);
+  requestAnimationFrame(frame);
+}

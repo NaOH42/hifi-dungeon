@@ -303,21 +303,7 @@ const hero3D = (() => {
     ]
   };
 
-  function drawHero(ctx, screenX, screenY, state) {
-    const {
-      yaw = 0,          // 0 = South (+Z), PI = North (-Z), PI/2 = East (+X), -PI/2 = West (-X)
-      walkPhase = 0,    // continuous phase while running
-      speed = 0,        // 0..1 normalized movement speed
-      pulse = 0,        // 0..1 music beat kick
-      swing = 0,        // 0..1 interact wrench swing animation
-      dash = 0,         // 0..1 dash streak timer
-      hurt = 0,         // 0..1 zap recoil
-      scale = 1.0,
-      bagCount = 0,
-      hypeEnergy = 0,
-      hopZ = 0
-    } = state;
-
+  function renderPose({ yaw, walkPhase, speed, pulse, swing, dash, hurt, bagCount, hypeEnergy, hopZ, mobileRendering }) {
     const runAmt = Math.min(1, speed);
     const stride = Math.sin(walkPhase) * 0.72 * runAmt;
     const bounce = Math.abs(Math.sin(walkPhase)) * 3.8 * runAmt + pulse * (3.2 + hypeEnergy * 1.4) + hopZ * 22;
@@ -391,7 +377,7 @@ const hero3D = (() => {
       bg.stroke();
 
       // Subtle comic cross-hatch shadow detail clipped strictly inside shadow faces
-      if (f.isShadow) {
+      if (f.isShadow && !mobileRendering) {
         bg.save();
         bg.clip();
         bg.strokeStyle = "rgba(10, 14, 28, 0.30)";
@@ -421,6 +407,23 @@ const hero3D = (() => {
     mg.globalCompositeOperation = "source-in";
     mg.fillStyle = "#121728";
     mg.fillRect(0, 0, BUF, BUF);
+  }
+
+  let lastPoseTime = -Infinity;
+  let lastAction = -1;
+  function drawHero(ctx, screenX, screenY, state) {
+    const {
+      yaw = 0, walkPhase = 0, speed = 0, pulse = 0, swing = 0, dash = 0,
+      hurt = 0, scale = 1, bagCount = 0, hypeEnergy = 0, hopZ = 0,
+      mobileRendering = false, clock = 0
+    } = state;
+    const action = (swing > 0 ? 1 : 0) + (hurt > 0 ? 2 : 0) + (dash > 0 ? 4 : 0);
+    // Keep world movement and beat effects at full speed while reusing the mobile pose.
+    if (!mobileRendering || action !== lastAction || clock < lastPoseTime || clock - lastPoseTime >= 1 / 30 - 0.001) {
+      renderPose({ yaw, walkPhase, speed, pulse, swing, dash, hurt, bagCount, hypeEnergy, hopZ, mobileRendering });
+      lastPoseTime = clock;
+      lastAction = action;
+    }
 
     // 3) Composite onto world canvas: ground contact shadow + beat ring + bold comic silhouette + cel-shaded 3D hero!
     const drawW = BUF * 0.62 * scale;
@@ -448,10 +451,11 @@ const hero3D = (() => {
     ctx.fill();
     ctx.restore();
 
-    // Bold comic outer silhouette (8-direction crisp ink halo)
+    // The small mobile sprite needs fewer outline stamps.
     const ol = 2.6 * scale;
-    for (let k = 0; k < 8; k++) {
-      const a = (k / 8) * Math.PI * 2;
+    const outlineSteps = mobileRendering ? 4 : 8;
+    for (let k = 0; k < outlineSteps; k++) {
+      const a = (k / outlineSteps) * Math.PI * 2;
       ctx.drawImage(maskBuf, dx + Math.cos(a) * ol, dy + Math.sin(a) * ol, drawW, drawH);
     }
 

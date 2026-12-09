@@ -1,5 +1,6 @@
 "use strict";
 // Physics-based Toy Backpack powered by Matter.js (Hi-Fi comic treasure catalog).
+const matterEngine = window.springLaneMatter ?? window.Matter;
 const treasures = [
   { name: "发条电池", value: 40,  w: 66, h: 34, color: "#ffe14d", shape: "cell",    rarity: 0, rarityLabel: "普通", rarityColor: "#9eb8cc", searchBeats: 2 },
   { name: "弹珠星球", value: 65,  w: 48, h: 48, color: "#ff5c93", shape: "orb",     rarity: 0, rarityLabel: "普通", rarityColor: "#9eb8cc", searchBeats: 2 },
@@ -98,7 +99,7 @@ const PACK_TRASH = { x: 78, y: 158, w: 264, h: 60 };
 
 class ToyPack {
   constructor(shapeId = "slim") {
-    const { Engine, Bodies, Body, Composite } = Matter;
+    const { Engine, Bodies, Body, Composite } = matterEngine;
     this.engine = Engine.create({ positionIterations: 8, velocityIterations: 6 });
     this.engine.gravity.y = 1.05;
     this.shape = PACK_SHAPES.find((s) => s.id === shapeId) || PACK_SHAPES[0];
@@ -135,7 +136,7 @@ class ToyPack {
     this.hoverTrash = false;
     this.acc = 0;
     this.audible = false;
-    Matter.Events.on(this.engine, "collisionStart", (ev) => {
+    matterEngine.Events.on(this.engine, "collisionStart", (ev) => {
       const hit = ev.pairs.find((p) => p.bodyA.speed + p.bodyB.speed > 2.6);
       if (hit && this.audible) music.hit("rattle");
     });
@@ -148,22 +149,22 @@ class ToyPack {
     const opt = { density: 0.0015, friction: 0.42, frictionAir: 0.025, restitution: 0.17, slop: 0.65 };
     const round = spec.shape === "orb" || spec.shape === "gold" || spec.shape === "vinyl" || spec.shape === "bomb" || spec.shape === "clock";
     const body = round
-      ? Matter.Bodies.circle(0, 0, spec.w * 0.47, opt)
-      : Matter.Bodies.rectangle(0, 0, spec.w - 3, spec.h - 3, { ...opt, chamfer: { radius: 7 } });
+      ? matterEngine.Bodies.circle(0, 0, spec.w * 0.47, opt)
+      : matterEngine.Bodies.rectangle(0, 0, spec.w - 3, spec.h - 3, { ...opt, chamfer: { radius: 7 } });
     for (const angle of [0, Math.PI / 2]) {
-      Matter.Body.setAngle(body, angle);
+      matterEngine.Body.setAngle(body, angle);
       for (let y = c.minY + 10; y <= c.maxY - 10; y += 8) {
         for (let x = c.minX + 12; x <= c.maxX - 12; x += 8) {
           if (!pointInPoly(x, y, poly)) continue;
-          Matter.Body.setPosition(body, { x, y });
+          matterEngine.Body.setPosition(body, { x, y });
           if (body.bounds.min.y < c.minY + 2 || body.bounds.max.y > c.maxY - 2 || body.bounds.min.x < c.minX + 2 || body.bounds.max.x > c.maxX - 2) continue;
-          if (Matter.Query.collides(body, [this.shell, ...this.items]).length) continue;
+          if (matterEngine.Query.collides(body, [this.shell, ...this.items]).length) continue;
           body.kind = kind;
           body.curValue = spec.value;
           body.flash = 0;
           body.beatAge = 0;
           this.items.push(body);
-          Matter.Composite.add(this.engine.world, body);
+          matterEngine.Composite.add(this.engine.world, body);
           return true;
         }
       }
@@ -181,7 +182,7 @@ class ToyPack {
   }
 
   grab(x, y, touchRadius = 16) {
-    let body = Matter.Query.point(this.items, { x, y }).pop();
+    let body = matterEngine.Query.point(this.items, { x, y }).pop();
     const exact = Boolean(body);
     if (!body && touchRadius > 0) {
       let bestDist = touchRadius;
@@ -206,7 +207,7 @@ class ToyPack {
     const attach = exact
       ? { x: x - body.position.x, y: y - body.position.y }
       : { x: (x - body.position.x) * 0.25, y: (y - body.position.y) * 0.25 };
-    this.target = Matter.Constraint.create({
+    this.target = matterEngine.Constraint.create({
       pointA: { x, y },
       bodyB: body,
       pointB: attach,
@@ -214,7 +215,7 @@ class ToyPack {
       stiffness: exact ? 0.22 : 0.26,
       damping: 0.16
     });
-    Matter.Composite.add(this.engine.world, this.target);
+    matterEngine.Composite.add(this.engine.world, this.target);
     return true;
   }
 
@@ -244,7 +245,7 @@ class ToyPack {
   }
 
   release() {
-    if (this.target) Matter.Composite.remove(this.engine.world, this.target);
+    if (this.target) matterEngine.Composite.remove(this.engine.world, this.target);
     this.target = null;
     this.dragPos = null;
     this.hoverTrash = false;
@@ -261,7 +262,7 @@ class ToyPack {
       value: this.itemValue(this.selected)
     };
     this.release();
-    Matter.Composite.remove(this.engine.world, this.selected);
+    matterEngine.Composite.remove(this.engine.world, this.selected);
     this.items = this.items.filter((b) => b !== this.selected);
     this.selected = null;
     return info;
@@ -274,8 +275,8 @@ class ToyPack {
     for (const body of this.items) {
       const vx = this.sign * (4.5 + Math.random() * 3.0);
       const vy = -(3.5 + Math.random() * 3.0);
-      Matter.Body.setVelocity(body, { x: vx, y: vy });
-      Matter.Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.28);
+      matterEngine.Body.setVelocity(body, { x: vx, y: vy });
+      matterEngine.Body.setAngularVelocity(body, (Math.random() - 0.5) * 0.28);
     }
   }
 
@@ -298,12 +299,12 @@ class ToyPack {
             const dy = other.position.y - b.position.y;
             const d = Math.hypot(dx, dy) || 1;
             const mag = Math.min(5.5, 2.2 + 120 / Math.max(24, d));
-            Matter.Body.setVelocity(other, {
+            matterEngine.Body.setVelocity(other, {
               x: Math.max(-5.5, Math.min(5.5, (dx / d) * mag)),
               y: Math.max(-5.5, Math.min(5.5, (dy / d) * mag - 2.0))
             });
           }
-          Matter.Body.setVelocity(b, {
+          matterEngine.Body.setVelocity(b, {
             x: (Math.random() - 0.5) * 3.0,
             y: -2.8
           });
@@ -327,11 +328,11 @@ class ToyPack {
       } else if (spec.trait === "hop") {
         if (b.beatAge % 3 === 0) {
           b.flash = 1.0;
-          Matter.Body.setVelocity(b, {
+          matterEngine.Body.setVelocity(b, {
             x: (Math.random() - 0.5) * 6.5,
             y: -(5.5 + Math.random() * 2.0)
           });
-          Matter.Body.setAngularVelocity(b, (Math.random() - 0.5) * 0.35);
+          matterEngine.Body.setAngularVelocity(b, (Math.random() - 0.5) * 0.35);
           events.push({ type: "hop", body: b });
         }
       } else if (spec.trait === "clock") {
@@ -360,19 +361,19 @@ class ToyPack {
         const tilt = Math.sin(phase * 18) * this.wave * 0.56 * this.sign;
         const sx = Math.sin(phase * 26) * this.wave * 15 * this.sign;
         const sy = Math.abs(Math.cos(phase * 22)) * -this.wave * 11;
-        Matter.Body.setPosition(this.shell, { x: this.shellOrigin.x + sx, y: this.shellOrigin.y + sy });
-        Matter.Body.setAngle(this.shell, tilt);
+        matterEngine.Body.setPosition(this.shell, { x: this.shellOrigin.x + sx, y: this.shellOrigin.y + sy });
+        matterEngine.Body.setAngle(this.shell, tilt);
         this.rotation = tilt;
         this.shakeX = sx;
         this.shakeY = sy;
-      } else {
-        Matter.Body.setPosition(this.shell, { x: this.shellOrigin.x, y: this.shellOrigin.y });
-        Matter.Body.setAngle(this.shell, 0);
+      } else if (this.rotation !== 0 || this.shakeX !== 0 || this.shakeY !== 0) {
+        matterEngine.Body.setPosition(this.shell, { x: this.shellOrigin.x, y: this.shellOrigin.y });
+        matterEngine.Body.setAngle(this.shell, 0);
         this.rotation = 0;
         this.shakeX = 0;
         this.shakeY = 0;
       }
-      Matter.Engine.update(this.engine, 1000 / 120);
+      if (this.items.length > 0) matterEngine.Engine.update(this.engine, 1000 / 120);
     }
   }
 
